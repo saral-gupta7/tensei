@@ -174,12 +174,7 @@ fn paint(ctx: u64, m0: Mark, dark: bool) needs { Mac } {
             Mac.thick(ctx, m.size)
             for l in m.lines { run(ctx, l); Mac.stroke(ctx) }
         } else if m.areas.len() > 0 {
-            let img = load(m.file)
-            if img != 0 {
-                let (w, h) = stand(ctx, m)
-                Mac.lay(ctx, 0.0, 0.0 - h, w, h, img)
-                Mac.drop(img)
-            }
+            put_picture(ctx, m, shown_of(m))
         }
         .Frame => {
             Mac.pen(ctx, r, g, b, 1.0)
@@ -197,6 +192,24 @@ fn paint(ctx: u64, m0: Mark, dark: bool) needs { Mac } {
         .Smear => ()
     }
     Mac.pop(ctx)
+}
+
+/// The part of a picture that is shown. Whoever asks drops it.
+fn shown_of(m: Mark) -> u64 needs { Mac } {
+    let img = load(m.file)
+    if img == 0 || m.cut == ALL { return img }
+    let (w, h) = (Mac.wide(img).to_f64(), Mac.tall(img).to_f64())
+    let x = (m.cut.x * w).round()
+    let y = (m.cut.y * h).round()
+    let out = Mac.part(img, x, y, std.f64.max(((m.cut.x + m.cut.w) * w).round() - x, 1.0), std.f64.max(((m.cut.y + m.cut.h) * h).round() - y, 1.0))
+    Mac.drop(img)
+    out
+}
+fn put_picture(ctx: u64, m: Mark, img: u64) needs { Mac } {
+    if img == 0 { return }
+    let (w, h) = stand(ctx, m)
+    Mac.lay(ctx, 0.0, 0.0 - h, w, h, img)
+    Mac.drop(img)
 }
 
 fn round_fill(ctx: u64, a: Area, c: f64) needs { Mac } {

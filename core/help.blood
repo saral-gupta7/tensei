@@ -3,7 +3,7 @@ namespace tensei
 
 /// `page`: only when a file is open.
 pub struct Action { pub name: str, pub keys: str = "", pub does: str, pub page: bool = true }
-pub const ACTIONS: [Action; 64] = [
+pub const ACTIONS: [Action; 66] = [
     Action { name: "Open a file", keys: "⌘O", does: "files", page: false }
     Action { name: "Search in this file", keys: "/", does: "find" }
     Action { name: "Search in every PDF of this folder", keys: "g/", does: "grep", page: false }
@@ -14,12 +14,14 @@ pub const ACTIONS: [Action; 64] = [
     Action { name: "Highlights and notes", keys: "gn", does: "marks" }
     Action { name: "Choose words", keys: "v", does: "select" }
     Action { name: "Draw and write on the page", keys: "e", does: "tool" }
+    Action { name: "Highlight", keys: "s", does: "tool highlight" }
     Action { name: "Pen", keys: "ep", does: "tool pen" }
     Action { name: "Arrow", keys: "eA", does: "tool arrow" }
     Action { name: "Frame", keys: "es", does: "tool frame" }
     Action { name: "Text", keys: "ei", does: "tool text" }
     Action { name: "Sign", keys: "gs", does: "sign" }
     Action { name: "Put a picture on the page", keys: "I", does: "image" }
+    Action { name: "Crop a picture on the page", does: "crop" }
     Action { name: "Cover something for good", keys: "X", does: "tool redact" }
     Action { name: "Capture a part of a page", keys: "x", does: "capture" }
     Action { name: "Follow a link", keys: "f", does: "hints" }
@@ -72,7 +74,7 @@ pub const ACTIONS: [Action; 64] = [
 
 /// `keys` are apart by two spaces. One without keys is a heading.
 pub struct Cap { pub keys: str = "", pub does: str }
-pub const HELP: [Cap; 114] = [
+pub const HELP: [Cap; 118] = [
     Cap { does: "Reading" }
     Cap { keys: "j  k", does: "Scroll" }
     Cap { keys: "Space", does: "A screen on, back with ⇧" }
@@ -115,6 +117,7 @@ pub const HELP: [Cap; 114] = [
     Cap { keys: "Tab", does: "Another colour" }
     Cap { does: "Drawing on the page" }
     Cap { keys: "e", does: "Begin" }
+    Cap { keys: "m", does: "Highlight. While reading, s" }
     Cap { keys: "p  A  s  i", does: "Pen, arrow, frame, text" }
     Cap { keys: "S", does: "Signature" }
     Cap { keys: "I", does: "A picture. Or drop one on the page" }
@@ -124,7 +127,8 @@ pub const HELP: [Cap; 114] = [
     Cap { keys: "Enter  Esc", does: "In text: a new line, done" }
     Cap { keys: "Twice", does: "Press text to write in it again" }
     Cap { keys: "+  -", does: "Larger, smaller" }
-    Cap { keys: "Corner", does: "Pull one to size a picture" }
+    Cap { keys: "Corner", does: "Pull one to size text or a picture" }
+    Cap { keys: "c", does: "Crop the picture. Or press it twice" }
     Cap { keys: "[  ]", does: "Thinner, thicker" }
     Cap { keys: "1 – 8", does: "Colour" }
     Cap { keys: "Enter", does: "Put it down without the pointer" }
@@ -132,7 +136,9 @@ pub const HELP: [Cap; 114] = [
     Cap { keys: "gn", does: "Highlights and notes" }
     Cap { keys: "Tab", does: "The next field of a form" }
     Cap { does: "Capture" }
-    Cap { keys: "x", does: "A part of a page" }
+    Cap { keys: "x", does: "Drag over a part of a page" }
+    Cap { keys: "Edges", does: "Pull them, or its middle to move it" }
+    Cap { keys: "HJKL  hjkl", does: "The same with keys" }
     Cap { keys: "Space", does: "All of the page" }
     Cap { keys: "y", does: "Copy it as a picture" }
     Cap { keys: "Enter", does: "Draw on it, dress it, save it" }

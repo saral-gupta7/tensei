@@ -61,6 +61,9 @@ pub fn Geo.real_area(g: Geo, a: Area) -> Area { area_of(g.real(p2(a.x, a.y)), g.
 @derive(Copy, Eq)
 pub enum Sort { Glow, Under, Strike, Pen, Arrow, Frame, Text, Sign, Image, Hide, Smear }
 
+/// All of a picture.
+pub const ALL: Area = Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+
 /// One mark. What it is made of depends on its kind: `areas` for those that lie on words and for frames, `lines` for what
 /// is drawn by hand, and `text` for what is written. A highlight with `text` is a comment.
 pub struct Mark {
@@ -75,6 +78,8 @@ pub struct Mark {
     pub turn: u64 = 0
     /// The picture of a signature, or the one that was put on the page.
     pub file: str = ""
+    /// What of the picture is shown, in parts of it from its top left.
+    pub cut: Area = ALL
     /// The words it lies on, for lists.
     pub quote: str = ""
 }
@@ -86,6 +91,16 @@ pub fn Mark.bounds(m: Mark) -> Area {
     for a in m.areas { out = if first { a } else { out.join(a) }; first = false }
     for l in m.lines { for p in l { let q = area(p.x, p.y, 0.001, 0.001); out = if first { q } else { out.join(q) }; first = false } }
     if m.lines.len() > 0 { out.grow(m.size) } else { out }
+}
+
+/// Where all of a picture would be, of which only a part is shown.
+pub fn Mark.whole(m: Mark, g: Geo) -> Area {
+    if m.areas.len() == 0 || m.cut == ALL { return m.bounds() }
+    let u = Geo { turn: m.turn, ..g }
+    let a = u.seen_area(m.areas[0])
+    let w = a.w / m.cut.w
+    let h = a.h / m.cut.h
+    u.real_area(area(a.x - m.cut.x * w, a.y - m.cut.y * h, w, h))
 }
 
 pub fn Mark.moved(m: Mark, dx: f64, dy: f64) -> Mark {

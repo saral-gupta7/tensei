@@ -7,7 +7,7 @@ namespace tensei
 struct Aim { row: i64, x: f64, hold: bool, clicks: u32 = 1 }
 
 /// Something being written: the file it is in, what stood there before, and how many steps could be undone then.
-struct Hand { doc: u64 = 0, was: str = "", steps: u64 = 0, dirty: bool = false, made: bool = false, kept: bool = false, past: Vec<(str, u64)> = [], last: u64 = 0 }
+struct Hand { doc: u64 = 0, was: str = "", steps: u64 = 0, dirty: bool = false, made: bool = false, kept: bool = false, sized: bool = false, past: Vec<(str, u64)> = [], last: u64 = 0 }
 
 /// `made`: it came to the page only now, and goes again when nothing is written.
 fn Session.write_at(mut s: Session, what: For, move text: str, steps: u64, dirty: bool, made: bool) {
@@ -121,7 +121,7 @@ pub fn Session.write_done(mut s: Session) {
     s.mode = .Edit
     s.tool = .None
     let .Some((d, p, i)) = on else { s.picked = .None; return }
-    let nothing = if s.hand.was.is_empty() { t.trim().is_empty() } else { same && s.docs[d].undo.len() <= s.hand.steps + 1 }
+    let nothing = if s.hand.was.is_empty() { t.trim().is_empty() } else { same && !s.hand.sized && s.docs[d].undo.len() <= s.hand.steps + 1 }
     if s.hand.made && nothing {
         // As if it had never been begun.
         while s.docs[d].undo.len() > s.hand.steps { if !s.docs[d].step_back() { break } }
@@ -142,6 +142,9 @@ pub fn Session.write_leave(mut s: Session, doc: u64, p: u64, at: leaf.P2) -> boo
         s.write_done()
         return false
     }
+    // Its corners are a little further out than its words.
+    let far = RIM / (if s.vi() is .Some(v) { std.f64.max(s.views[v].zoom, 0.05) } else { 1.0 })
+    if s.hand.doc == doc && s.corner_at(p, at, far) is .Some(_) { return false }
     if s.hand_on() is .Some((d, q, i)) { if s.hand.doc == doc && q == p && s.docs[d].sheets[p].marks[i].bounds().grow(5.0).holds(at) { return false } }
     // Nothing was written yet: it begins here instead.
     let none = s.hand.made && s.line.text.is_empty()

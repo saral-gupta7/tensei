@@ -109,6 +109,7 @@ pub fn sign_of(s: leaf.Sheet) -> u64 {
     for f in s.fills { t = "$t f${f.at}${f.text}" }
     for m in s.marks {
         t = "$t m${kind_word(m.sort)}${m.tint} ${m.size} ${m.turn}${m.text}${m.file}"
+        if m.cut != leaf.ALL { t = "$t c${m.cut.x} ${m.cut.y} ${m.cut.w} ${m.cut.h}" }
         for a in m.areas { t = "$t ${a.x} ${a.y} ${a.w} ${a.h}" }
         for l in m.lines { t = "$t l${l.len()}"; if l.len() > 0 { t = "$t ${l[0].x} ${l[0].y} ${l[l.len() - 1].x} ${l[l.len() / 2].y}" } }
     }

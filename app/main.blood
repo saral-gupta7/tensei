@@ -26,7 +26,7 @@ pub struct App {
     /// The keys went to another window, and have to be asked back.
     lost: bool = false
     pointer: ui.PointerCursor = .Default
-    crossed: bool = false
+    shape: Shape = .Kit
     mac: Frame = Frame {}
     /// When the pointer last did something, and whether it did just now.
     stirred: u64 = 0
@@ -206,7 +206,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-pub const VERSION: str = "0.1.4"
+pub const VERSION: str = "0.1.5"
 
 priv const USAGE: str = "Tensei, for reading PDFs and writing on them
 
@@ -549,10 +549,10 @@ fn live(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>, jobs: std.sync.Cha
                 if a.shown == 0 && a.seen { a.shown = t }
             }
         }
-        let (to, cross) = a.points()
-        if to != a.pointer || a.crossed && !cross { a.pointer = to; let _ = sh.set_cursor(to) }
-        if cross { cross_pointer() }
-        a.crossed = cross
+        let (to, shape) = a.points()
+        if to != a.pointer || shape is .Kit && !(a.shape is .Kit) { a.pointer = to; let _ = sh.set_cursor(to) }
+        shape.show()
+        a.shape = shape
         if !focused { ui.dispatch(mut sc, mut a, Msg.Start); focused = true }
     }
     if a.times { std.sys.Stdio.eprintln("first page after ${(a.shown - std.num.min(a.shown, a.born)) / 1_000_000} ms\nframes made in${spread(a.made)}\nframes apart${spread(a.apart)}") }
@@ -573,7 +573,7 @@ fn App.glide(mut a: App, dt: f64) -> bool {
     let far = a.f.lib_to - a.f.lib_top
     if far != 0.0 { if !moves || far.abs() < 0.4 { a.f.lib_top = a.f.lib_to } else { a.f.lib_top += far * (1.0 - (0.0 - dt * 20.0).exp()) }; on = true }
     // Words that are being chosen lead on past the edge of the window.
-    if a.down { if a.f.s.grab is .Words(_) { if a.f.s.here() is .Some((v, d)) {
+    if a.down { if a.f.s.grab is .Words(_) | .Glow(_) { if a.f.s.here() is .Some((v, d)) {
         let r = a.f.s.pane_box(a.f.s.views[v].pane)
         let by = if a.f.y < r.y + 24.0 { a.f.y - r.y - 24.0 } else if a.f.y > r.y + r.h - 24.0 { a.f.y - r.y - r.h + 24.0 } else { 0.0 }
         if by != 0.0 { let n = a.f.s.docs[d].len(); a.f.s.views[v].scroll(0.0, by * dt * 14.0, n, true); on = true }
@@ -638,25 +638,47 @@ fn App.dropped(mut a: App, files: Vec<str>, at: Option<(f64, f64)>) needs { std.
     a.f.fit()
 }
 
-/// The shape the pointer has where it is, and whether it is the fine cross.
-fn App.points(a: App) -> (ui.PointerCursor, bool) {
-    if !a.down { if a.f.under() is .Some(h) { return (if h is .Outside | .Card | .Edge | .Canvas { .Default } else if h is .Pad { .Default } else { .Pointer }, h is .Canvas | .Pad) } }
-    let .Some(v) = a.view_at(a.f.x, a.f.y) else { return (.Default, false) }
-    let base = a.f.s.base()
-    if base is .Snip { return (.Default, true) }
-    if a.f.s.mode is .Write { if a.f.s.picked is .Some((q, i)) { if a.f.s.doc_no(a.f.s.views[v].doc) is .Some(d) { let (p, at) = a.page_at(v, d, a.f.x, a.f.y); if p == q && i < a.f.s.docs[d].sheets[p].marks.len() { if a.f.s.docs[d].sheets[p].marks[i].bounds().grow(5.0).holds(at) { return (.Text, false) } } } }; return (.Default, false) }
-    if base is .Edit { return (.Default, a.f.s.tool is .Some(_)) }
-    if a.f.s.present { return (.Default, false) }
-    if a.f.s.grab is .Words(_) { return (.Text, false) }
-    let .Some(d) = a.f.s.doc_no(a.f.s.views[v].doc) else { return (.Default, false) }
-    let (p, at) = a.page_at(v, d, a.f.x, a.f.y)
-    if a.f.s.docs[d].leaf_at(p) is .Some(l) {
-        for q in a.f.s.docs[d].leaves[l].text.links { if q.at.holds(at) { return (.Pointer, false) } }
-        for q in a.f.s.docs[d].leaves[l].text.fields { if q.place.holds(at) { return (if q.kind == 0 { .Text } else { .Pointer }, false) } }
-        for b in a.f.s.docs[d].leaves[l].text.boxes { if b.w > 0.0 && at.x >= b.x - 3.0 && at.x < b.x + b.w + 3.0 && at.y >= b.y - 3.0 && at.y < b.y + b.h + 3.0 { return (.Text, false) } }
+/// The shape the pointer has where it is, and the one that goes over it when the kit has none that says as much.
+fn App.points(a: App) -> (ui.PointerCursor, Shape) {
+    if a.down {
+        // What is held keeps its shape, wherever the hand goes with it.
+        match a.f.s.grab { .Part => return (.Default, .Cross), .PartCarry => return (.Default, .Grip), .Side(h) => return (.Default, edge_of(h)), .Corner(_) => return (.Default, a.shape), .Words(_) | .Glow(_) => return (.Text, .Kit), _ => () }
     }
-    (.Default, false)
+    if !a.down { if a.f.under() is .Some(h) { return (if h is .Outside | .Card | .Edge | .Canvas | .Pad { .Default } else { .Pointer }, if h is .Canvas | .Pad { .Cross } else { .Kit }) } }
+    let .Some(v) = a.view_at(a.f.x, a.f.y) else { return (.Default, .Kit) }
+    let .Some(d) = a.f.s.doc_no(a.f.s.views[v].doc) else { return (.Default, .Kit) }
+    let (p, at) = a.page_at(v, d, a.f.x, a.f.y)
+    let base = a.f.s.base()
+    let far = tensei.RIM / a.f.s.views[v].zoom
+    let mine = a.f.s.views[v].pane == a.f.s.focus
+    if a.f.s.mode is .Snip | .Crop {
+        if mine { if a.f.s.framed() is .Some((q, r, _)) { if q == p {
+            let w = a.f.s.docs[d].geo(p).seen(at)
+            if tensei.hold_at(r, w, far * 1.6) is .Some(h) { return (.Default, edge_of(h)) }
+            if r.holds(w) { return (.Default, .Open) }
+        } } }
+        return (.Default, if a.f.s.mode is .Snip { .Cross } else { .Kit })
+    }
+    if base is .Edit && mine && (a.f.s.mode is .Write || a.f.s.tool is .None) { if a.f.s.corner_at(p, at, far) is .Some(o) {
+        // The corner that is held is the one across from the one that stays.
+        let g = a.f.s.docs[d].geo(p)
+        let (w, z) = (g.seen(at), g.seen(o))
+        return (.Default, edge_of(tensei.Hold { x: if w.x < z.x { 0 - 1 } else { 1 }, y: if w.y < z.y { 0 - 1 } else { 1 } }))
+    } }
+    if a.f.s.mode is .Write { if a.f.s.picked is .Some((q, i)) { if p == q && i < a.f.s.docs[d].sheets[p].marks.len() { if a.f.s.docs[d].sheets[p].marks[i].bounds().grow(5.0).holds(at) { return (.Text, .Kit) } } }; return (.Default, .Kit) }
+    let glow = base is .Edit && a.f.s.tool is .Some(.Glow)
+    if base is .Edit && !glow { return (.Default, if a.f.s.tool is .Some(_) { .Cross } else { .Kit }) }
+    if a.f.s.present { return (.Default, .Kit) }
+    if a.f.s.docs[d].leaf_at(p) is .Some(l) {
+        if !glow {
+            for q in a.f.s.docs[d].leaves[l].text.links { if q.at.holds(at) { return (.Pointer, .Kit) } }
+            for q in a.f.s.docs[d].leaves[l].text.fields { if q.place.holds(at) { return (if q.kind == 0 { .Text } else { .Pointer }, .Kit) } }
+        }
+        for b in a.f.s.docs[d].leaves[l].text.boxes { if b.w > 0.0 && at.x >= b.x - 3.0 && at.x < b.x + b.w + 3.0 && at.y >= b.y - 3.0 && at.y < b.y + b.h + 3.0 { return (.Text, .Kit) } }
+    }
+    (.Default, if glow { .Cross } else { .Kit })
 }
+priv fn edge_of(h: tensei.Hold) -> Shape { .Edge((if h.y < 0 { 1 } else if h.y > 0 { 4 } else { 0u64 }) + (if h.x < 0 { 2 } else if h.x > 0 { 8 } else { 0u64 })) }
 
 /// The page nearest to a place in the window, and where that is on it.
 fn App.page_at(a: App, v: u64, d: u64, x: f64, y: f64) -> (u64, leaf.P2) {
@@ -712,6 +734,9 @@ fn App.chord(mut a: App, ch: u32, shift: bool, ctrl: bool) needs { std.sys.Fs } 
             _ => ()
         }
         if ch != 'v' && ch != '.' { a.f.s.write_done() }
+    }
+    if a.f.s.mode is .Crop {
+        match ch { 'z' => { a.f.s.crop_done(false); return }, '=' | '+' => { a.f.s.zoom(1.15); return }, '-' => { a.f.s.zoom(1.0 / 1.15); return }, _ => a.f.s.crop_done(true) }
     }
     let typing = a.f.s.typing() && !(a.f.s.mode is .Home && a.f.s.line.text.is_empty()) && !(a.f.s.mode is .Hints)
     match ch {
@@ -836,8 +861,8 @@ fn App.point(mut a: App, how: tensei.Poke, x: f64, y: f64, clicks: u32, add: boo
     let (p, at) = a.page_at(v, d, x, y)
     if how is .Down { a.on = p; a.add = add }
     // What was begun on a page stays on it; only words go on over the next one.
-    if !(how is .Down) && !(a.f.s.grab is .Words(_)) && a.on < a.f.s.docs[d].len() { p = a.on; let r = a.f.s.pane_box(a.f.s.views[v].pane); at = a.f.s.views[v].real(a.f.s.docs[d], p, x - r.x, y - r.y) }
-    a.f.s.poke(how, p, at, clicks, add, 6.0 / a.f.s.views[v].zoom)
+    if !(how is .Down) && !(a.f.s.grab is .Words(_) | .Glow(_)) && a.on < a.f.s.docs[d].len() { p = a.on; let r = a.f.s.pane_box(a.f.s.views[v].pane); at = a.f.s.views[v].real(a.f.s.docs[d], p, x - r.x, y - r.y) }
+    a.f.s.poke(how, p, at, clicks, add, tensei.RIM / a.f.s.views[v].zoom)
     a.f.fit()
 }
 
@@ -846,7 +871,7 @@ fn App.on_canvas(mut a: App, how: tensei.Poke, clicks: u32) { let r = a.f.canvas
 
 fn App.press_on(mut a: App, h: Hit, clicks: u32, add: bool) needs { std.sys.Fs } {
     // Colours are for the words that are being written; what else there is to press is done after them.
-    if !(h is .Hue(_) | .Card | .Edge | .Newer | .Hush) && !(h is .Go(i) && i >= 10) { a.f.s.write_done() }
+    if !(h is .Hue(_) | .Card | .Edge | .Newer | .Hush) && !(h is .Go(i) && i >= 10) { a.f.s.write_done(); if !(h is .Tool(_)) { a.f.s.crop_done(true) } }
     match h {
         .Card | .Edge => ()
         .Newer => a.f.s.run("update")

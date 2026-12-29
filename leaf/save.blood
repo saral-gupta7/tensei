@@ -225,7 +225,7 @@ fn burnt(p: u64, s: Sheet, g: Geo) -> u64 needs { Mac } {
         under(ctx, seen_words(p, hides))
     } else { Mac.push(ctx); Mac.page(ctx, page); Mac.pop(ctx) }
     // Pictures are in it already when something is covered: a cover over one has to take it out as well.
-    for m in s.marks { if inked(m) && (hides.len() == 0 || m.file.is_empty() && !(m.sort is .Hide)) { paint(ctx, m, false) } }
+    for m in s.marks { if inked(m) && (hides.len() == 0 || m.file.is_empty() && !(m.sort is .Hide)) { if !m.file.is_empty() && m.cut != ALL { cut_in(ctx, m) } else { paint(ctx, m, false) } } }
     if s.words.len() > 0 { let free: Vec<Said> = []; for w in s.words { if !touches(hides, w.at) { free.push(w.clone()) } }; under(ctx, free) }
     Mac.end(ctx)
     Mac.close(ctx)
@@ -250,6 +250,17 @@ fn burnt(p: u64, s: Sheet, g: Geo) -> u64 needs { Mac } {
 }
 
 fn touches(all: [Area], a: Area) -> bool { for h in all { let q = h.meet(a); if q.w > 0.0 && q.h > 0.0 { return true } }; false }
+
+/// A cropped picture. Only what is shown of it goes into the file, and a photo as a JPEG again, or it would be many times
+/// as large as before.
+fn cut_in(ctx: u64, m: Mark) needs { Mac } {
+    let img = shown_of(m)
+    if img == 0 { return }
+    if m.file.ends_with(".jpg") { let q = pressed(img, 0.9); if q != 0 { Mac.drop(img); img = q } }
+    Mac.push(ctx)
+    put_picture(ctx, m, img)
+    Mac.pop(ctx)
+}
 
 /// A page as one picture, with the covers in it. It goes through JPEG, or the file would be many times as large.
 fn flattened(page: u64, g: Geo, l: Look, marks: [Mark]) -> u64 needs { Mac } {

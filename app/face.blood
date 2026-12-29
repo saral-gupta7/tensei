@@ -68,11 +68,12 @@ pub const GOES: [Tool; 6] = [
     Tool { icon: "home", key: "g h", name: "Home", does: ":home" }
 ]
 /// In the bar at the foot, for what one is doing.
-const READING: [Tool; 10] = [
+const READING: [Tool; 11] = [
     Tool { icon: "list", key: "t", name: "Contents", does: ":contents" }
     Tool { icon: "note", key: "g n", name: "Highlights and notes", does: ":marks" }
     Tool { icon: "details", key: "T", name: "All pages", does: ":pages" }
     Tool { icon: "words", key: "v", name: "Choose words", does: ":select", gap: true }
+    Tool { icon: "glow", key: "s", name: "Highlight", does: ":tool highlight" }
     Tool { icon: "pen", key: "e", name: "Draw and write", does: ":tool" }
     Tool { icon: "sign", key: "g s", name: "Sign", does: ":sign" }
     Tool { icon: "image", key: "I", name: "Put a picture on the page", does: ":image" }
@@ -90,7 +91,8 @@ const CHOOSING: [Tool; 8] = [
     Tool { icon: "find", key: "*", name: "Where else it is", does: "*" }
     Tool { icon: "check", key: "Esc", name: "Done", does: "<esc>", gap: true }
 ]
-const MARKING: [Tool; 9] = [
+const MARKING: [Tool; 10] = [
+    Tool { icon: "glow", key: "m", name: "Highlight", does: "m" }
     Tool { icon: "pen", key: "p", name: "Pen", does: "p" }
     Tool { icon: "arrow", key: "A", name: "Arrow", does: "A" }
     Tool { icon: "frame", key: "s", name: "Frame", does: "s" }
@@ -100,6 +102,13 @@ const MARKING: [Tool; 9] = [
     Tool { icon: "hide", key: "X", name: "Cover for good", does: "X" }
     Tool { icon: "undo", key: "u", name: "Undo", does: "u", gap: true }
     Tool { icon: "check", key: "Esc", name: "Done", does: "<esc>" }
+]
+/// Beside those while a picture is picked.
+const CROP: Tool = Tool { icon: "crop", key: "c", name: "Crop the picture", does: "c" }
+const CROPPING: [Tool; 3] = [
+    Tool { icon: "image", key: "Space", name: "All of the picture", does: "<space>" }
+    Tool { icon: "check", key: "Enter", name: "Crop it", does: "<enter>" }
+    Tool { icon: "close", key: "Esc", name: "Never mind", does: "<esc>", gap: true }
 ]
 const SORTING: [Tool; 7] = [
     Tool { icon: "scissors", key: "d", name: "Cut", does: "d" }
@@ -125,7 +134,7 @@ const DRESSING: [Tool; 14] = [
     Tool { icon: "smear", key: "b", name: "Blur", does: "b" }
     Tool { icon: "theme", key: "g", name: "Ground", does: "g", gap: true }
     Tool { icon: "area", key: "o", name: "Room round it", does: "o" }
-    Tool { icon: "crop", key: "c", name: "Corners", does: "c" }
+    Tool { icon: "corner", key: "c", name: "Corners", does: "c" }
     Tool { icon: "film", key: "f", name: "Kind of file", does: "f" }
     Tool { icon: "undo", key: "u", name: "Undo", does: "u", gap: true }
     Tool { icon: "copy", key: "y", name: "Copy it", does: "y" }
@@ -266,8 +275,12 @@ pub fn Face.lay(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac 
             f.ground()
             f.panes(mut sh)
             f.layer = BARS
+            let snip = f.s.base() is .Snip
+            // Nothing lights up under the pointer where everything is dim.
+            let (x, y) = (f.x, f.y)
+            if snip { f.x = -1.0; f.y = -1.0 }
             if f.side_wide() > 0.0 { f.side(mut sh) }
-            if f.barred() { f.foot(mut sh); f.head(mut sh) }
+            if snip { if f.barred() { f.head(mut sh) }; f.x = x; f.y = y; f.dim(sh); if f.barred() { f.foot(mut sh) } } else if f.barred() { f.foot(mut sh); f.head(mut sh) }
         }
     }
     f.layer = CARDS
@@ -434,7 +447,10 @@ fn Face.page_pic(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: tens
     let extra: Vec<leaf.Mark> = []
     let all = f.s.docs[d].sheets[i].marks.clone()
     if apart is .Some(q) {
-        extra.push(all[q].clone())
+        let one = all[q].clone()
+        // All of a picture is there while it is cropped.
+        if f.s.mode is .Crop { if f.s.crop is .Some(c) { one.cut = leaf.ALL; one.areas = [g.real_area(c.whole)] } }
+        extra.push(one)
         let next: Vec<(u64, u64, leaf.Mark)> = []
         for (a, b, m) in f.trail { if a != slot { next.push((a, b, m.clone())) } }
         next.push((slot, q, all[q].clone()))
@@ -456,14 +472,16 @@ fn Face.sketch(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, m: leaf.M
     if r.w < 1.0 || r.h < 1.0 { return }
     if m.sort is .Image && m.turn % 4 == g.turn % 4 {
         // It stays the same while it is moved, so it is read once, and not for every step.
-        let b = g.seen_area(m.bounds())
+        let b = g.seen_area(m.whole(g))
+        let c = g.seen_area(m.bounds())
+        let seen = box(p.x + (c.x - part[0] * pw) * zoom, p.y + (c.y - part[1] * ph) * zoom, c.w * zoom, c.h * zoom).meet(room)
         let at = box(p.x + (b.x - part[0] * pw) * zoom, p.y + (b.y - part[1] * ph) * zoom, b.w * zoom, b.h * zoom)
         let side: u64 = 256
         while side < 2048 && side.to_f64() < std.f64.max(at.w, at.h) * f.scale { side *= 2 }
         let slot = std.hash.xxh64("picture ${m.file}", 13)
         let t = f.held_as(slot, side)
         if t is .None { if leaf.decode(m.file, side) is .Some(img) { t = .Some(f.hold(mut sh, slot, side, img)) } }
-        if t is .Some(q) { f.pieces.push(Piece { at, kind: .Pic { id: f.tex[q].id, corner: 0.0, alpha: 1.0, w: 0.0, h: 0.0 }, layer: f.layer, clip: .Some(room) }) }
+        if t is .Some(q) { f.pieces.push(Piece { at, kind: .Pic { id: f.tex[q].id, corner: 0.0, alpha: 1.0, w: 0.0, h: 0.0 }, layer: f.layer, clip: .Some(seen) }) }
         return
     }
     let k = zoom * f.scale
@@ -507,9 +525,9 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
             }
         }
         if sel { if f.s.chosen_on(d, i) is .Some((a, b)) {
-            for q in f.s.docs[d].leaves[l].text.strips(a, b) { let r = f.s.views[n].room_of(f.s.docs[d], i, q); f.fill(box(at.x + r.x - 0.5, at.y + r.y - 0.5, r.w + 1.0, r.h + 1.0), Fill { tint: if tensei.pale(th.accent) && !dark { tensei.mix(th.accent, 0x000000, 0.15) } else { th.accent }, alpha: 0.3, corner: 1.5 }) }
+            for q in f.s.docs[d].leaves[l].text.strips(a, b) { let r = f.s.views[n].room_of(f.s.docs[d], i, q); f.fill(box(at.x + r.x - 0.5, at.y + r.y - 0.5, r.w + 1.0, r.h + 1.0), Fill { tint: if f.s.grab is .Glow(_) { tensei.HUES[f.s.hue_glow] } else if tensei.pale(th.accent) && !dark { tensei.mix(th.accent, 0x000000, 0.15) } else { th.accent }, alpha: if f.s.grab is .Glow(_) { 0.45 } else { 0.3 }, corner: 1.5 }) }
             // Where the choice grows from: a caret at its moving end.
-            if f.s.sel is .Some(q) { if q.to.page == i && q.to.i < f.s.docs[d].leaves[l].text.boxes.len() { let c = f.s.docs[d].leaves[l].text.boxes[q.to.i]; if c.w > 0.0 { let r = f.s.views[n].room_of(f.s.docs[d], i, c); let back = q.lo() == q.to && q.from != q.to; f.fill(box(at.x + (if back { r.x - 1.5 } else { r.x + r.w - 0.5 }), at.y + r.y - 1.0, 2.0, r.h + 2.0), Fill { tint: th.accent, corner: 1.0 }) } } }
+            if f.s.sel is .Some(q) { if !(f.s.grab is .Glow(_)) && q.to.page == i && q.to.i < f.s.docs[d].leaves[l].text.boxes.len() { let c = f.s.docs[d].leaves[l].text.boxes[q.to.i]; if c.w > 0.0 { let r = f.s.views[n].room_of(f.s.docs[d], i, c); let back = q.lo() == q.to && q.from != q.to; f.fill(box(at.x + (if back { r.x - 1.5 } else { r.x + r.w - 0.5 }), at.y + r.y - 1.0, 2.0, r.h + 2.0), Fill { tint: th.accent, corner: 1.0 }) } } }
         } }
         if mine { if f.s.field_at is .Some((q, k)) { if q == i { for w in f.s.docs[d].leaves[l].text.fields { if w.at == k { let r = f.s.views[n].room_of(f.s.docs[d], i, w.place); f.fill(box(at.x + r.x - 2.0, at.y + r.y - 2.0, r.w + 4.0, r.h + 4.0), Fill { alpha: 0.0, corner: 4.0, edge: .Some(th.accent), edge_w: 2.0 }) } } } } }
     }
@@ -517,17 +535,38 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
     if f.s.mode is .Write { if f.s.note_for is .Field(q, k) { if q == i { f.write_field(sh, n, d, i, k, at) }; return } }
     if f.s.base() is .Edit { if f.s.picked is .Some((q, k)) { if q == i && k < f.s.docs[d].sheets[i].marks.len() {
         let r = f.s.views[n].room_of(f.s.docs[d], i, f.s.docs[d].sheets[i].marks[k].bounds())
+        if f.s.mode is .Crop { if f.s.crop is .Some(c) {
+            // What goes is dim, and what stays has its frame.
+            let g = f.s.docs[d].geo(i)
+            let wq = f.s.views[n].room_of(f.s.docs[d], i, g.real_area(c.whole))
+            let kq = f.s.views[n].room_of(f.s.docs[d], i, g.real_area(c.keep))
+            let w = box(at.x + wq.x, at.y + wq.y, wq.w, wq.h)
+            let k = box(at.x + kq.x, at.y + kq.y, kq.w, kq.h)
+            let veil = Fill { tint: 0x05060a, alpha: 0.58 }
+            f.fill(box(w.x, w.y, w.w, k.y - w.y), veil)
+            f.fill(box(w.x, k.y + k.h, w.w, w.y + w.h - k.y - k.h), veil)
+            f.fill(box(w.x, k.y, k.x - w.x, k.h), veil)
+            f.fill(box(k.x + k.w, k.y, w.x + w.w - k.x - k.w, k.h), veil)
+            if !(f.s.grab is .None) { for t in [1.0f64, 2.0f64] { let fine = Fill { tint: 0xffffff, alpha: 0.4 }; f.fill(box(k.x + k.w * t / 3.0, k.y, 1.0, k.h), fine); f.fill(box(k.x, k.y + k.h * t / 3.0, k.w, 1.0), fine) } }
+            f.edges(k, true)
+            return
+        } }
         if !f.s.docs[d].sheets[i].marks[k].file.is_empty() {
             // A picture is pulled by its corners.
             let b = box(at.x + r.x, at.y + r.y, r.w, r.h)
             f.fill(b.grow(1.0), Fill { alpha: 0.0, corner: 1.0, edge: .Some(th.accent), edge_w: 1.5 })
-            for (x, y) in [(b.x, b.y), (b.x + b.w, b.y), (b.x, b.y + b.h), (b.x + b.w, b.y + b.h)] { f.fill(box(x - 5.0, y - 5.0, 10.0, 10.0), Fill { tint: 0xffffff, corner: 5.0, edge: .Some(th.accent), edge_w: 1.5, lift: 0.1 }) }
+            f.knobs(b, 5.0)
             return
         }
+        // Words have corners as well, for the size of their letters.
+        let text = f.s.docs[d].sheets[i].marks[k].sort is .Text && !f.s.docs[d].sheets[i].marks[k].text.is_empty()
+        let round = box(at.x + r.x - tensei.RIM, at.y + r.y - tensei.RIM, r.w + tensei.RIM * 2.0, r.h + tensei.RIM * 2.0)
+        if text && f.s.grab is .Corner(_) { f.badge(sh, round.x, round.y - 28.0, "${tensei.tenth(f.s.docs[d].sheets[i].marks[k].size)} pt") }
         if f.s.mode is .Write {
             // Only what is needed to see where the words go: a thin frame, what is chosen, and the caret.
             let z = f.s.views[n].zoom
-            f.fill(box(at.x + r.x - 6.0, at.y + r.y - 5.0, std.f64.max(r.w, f.s.docs[d].sheets[i].marks[k].size * z * 3.0) + 12.0, r.h + 10.0), Fill { alpha: 0.0, corner: 5.0, edge: .Some(th.accent), edge_w: 1.0, edge_alpha: 0.4 })
+            f.fill(if text { round } else { box(round.x, round.y, std.f64.max(round.w, f.s.docs[d].sheets[i].marks[k].size * z * 3.0 + 12.0), round.h) }, Fill { alpha: 0.0, corner: 5.0, edge: .Some(th.accent), edge_w: 1.0, edge_alpha: 0.4 })
+            if text { f.knobs(round, 3.5) }
             for a in f.s.lit.clone() { let q = f.s.views[n].room_of(f.s.docs[d], i, a); f.fill(box(at.x + q.x, at.y + q.y, q.w, q.h), Fill { tint: th.accent, alpha: 0.26, corner: 1.5 }) }
             if f.s.caret is .Some(c) {
                 let q = f.s.views[n].room_of(f.s.docs[d], i, c)
@@ -537,7 +576,8 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
             }
             return
         }
-        f.fill(box(at.x + r.x - 6.0, at.y + r.y - 6.0, r.w + 12.0, r.h + 12.0), Fill { tint: th.accent, alpha: 0.05, corner: 6.0, edge: .Some(th.accent), edge_w: 1.25, edge_alpha: 0.8 })
+        f.fill(round, Fill { tint: th.accent, alpha: 0.05, corner: if text { 2.0 } else { 6.0 }, edge: .Some(th.accent), edge_w: 1.25, edge_alpha: 0.8 })
+        if text { f.knobs(round, 4.5) }
     } } }
     if f.s.mode is .Hints {
         let typed = f.s.line.text.clone()
@@ -551,26 +591,52 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
             let _ = f.words(sh, c.x + 5.0, c.y + 8.5, w, q.word, 11.5, MONO, ink_on(th.accent))
         }
     }
-    if f.s.base() is .Snip { if f.s.snip is .Some((q, a)) { if q == i {
-        let part = f.s.views[n].part
-        let (pw, ph) = f.s.docs[d].geo(i).size()
-        let z = f.s.views[n].zoom
-        let r = box(p.x + (a.x - part[0] * pw) * z, p.y + (a.y - part[1] * ph) * z, a.w * z, a.h * z)
-        let c = Fill { tint: 0x05060a, alpha: 0.46 }
-        f.fill(box(at.x, at.y, at.w, std.f64.max(r.y - at.y, 0.0)), c)
-        f.fill(box(at.x, r.y + r.h, at.w, std.f64.max(at.y + at.h - r.y - r.h, 0.0)), c)
-        f.fill(box(at.x, r.y, std.f64.max(r.x - at.x, 0.0), r.h), c)
-        f.fill(box(r.x + r.w, r.y, std.f64.max(at.x + at.w - r.x - r.w, 0.0), r.h), c)
-        f.fill(r.grow(1.0), Fill { alpha: 0.0, edge: .Some(th.accent), edge_w: 1.5, corner: 1.0 })
-        for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)] { f.fill(box(x - 4.0, y - 4.0, 8.0, 8.0), Fill { tint: 0xffffff, corner: 4.0, edge: .Some(th.accent), edge_w: 1.5 }) }
-        if r.w > 90.0 {
-            let t = "${a.w.round().to_u64()} × ${a.h.round().to_u64()}"
-            let w = wide(sh, t, 11.0, MEDIUM) + 14.0
-            let y = if r.y > at.y + 30.0 { r.y - 27.0 } else { r.y + 8.0 }
-            f.fill(box(r.x, y, w, 20.0), Fill { tint: 0x0b0c10, alpha: 0.8, corner: 6.0 })
-            let _ = f.words(sh, r.x + 7.0, y + 10.0, w, t, 11.0, MEDIUM, 0xffffff)
-        }
-    } } }
+}
+
+/// The window goes dim, all but the part of a page that is chosen.
+fn Face.dim(mut f: Face, sh: ui.Window) needs { ui.WindowHost } {
+    let low = f.h - (if f.barred() { FOOT } else { 0.0 })
+    let c = Fill { tint: 0x05060a, alpha: 0.46 }
+    // What is under it can't be pressed.
+    let top = if f.barred() { HEAD } else { 0.0 }
+    f.zone(box(0.0, 0.0, f.w, top), .Edge)
+    f.zone(box(0.0, top, f.s.room.x, low - top), .Edge)
+    let r = box(0.0, 0.0, 0.0, 0.0)
+    let pane = r
+    let of = leaf.Area {}
+    if f.s.here() is .Some((n, d)) { if f.s.framed() is .Some((p, a, _)) {
+        pane = f.s.pane_box(f.s.views[n].pane)
+        let q = f.s.views[n].room_of(f.s.docs[d], p, f.s.docs[d].geo(p).real_area(a))
+        r = box(pane.x + q.x, pane.y + q.y, q.w, q.h)
+        of = a
+    } }
+    let hole = r.meet(pane)
+    if hole.w <= 0.0 || hole.h <= 0.0 { f.fill(box(0.0, 0.0, f.w, low), c); return }
+    f.fill(box(0.0, 0.0, f.w, hole.y), c)
+    f.fill(box(0.0, hole.y + hole.h, f.w, std.f64.max(low - hole.y - hole.h, 0.0)), c)
+    f.fill(box(0.0, hole.y, hole.x, hole.h), c)
+    f.fill(box(hole.x + hole.w, hole.y, std.f64.max(f.w - hole.x - hole.w, 0.0), hole.h), c)
+    f.clip = .Some(pane)
+    f.edges(r, !(f.s.grab is .Part))
+    if r.w > 60.0 { f.badge(sh, r.x, if r.y > pane.y + 30.0 { r.y - 27.0 } else { r.y + 8.0 }, "${of.w.round().to_u64()} × ${of.h.round().to_u64()}") }
+    f.clip = .None
+}
+
+/// A frame that can be pulled: a fine line, and something to take hold of at its corners and sides.
+fn Face.edges(mut f: Face, r: tensei.Box4, held: bool) {
+    let line = Fill { alpha: 0.0, edge: .Some(0xffffff), edge_w: 1.0, edge_alpha: 0.95 }
+    f.fill(r.grow(1.0), line)
+    if !held { return }
+    let knob = Fill { tint: 0xffffff, corner: 2.5, edge: .Some(f.th().accent), edge_w: 1.25, lift: 0.1 }
+    for (x, y) in [(r.x + r.w * 0.5, r.y), (r.x + r.w * 0.5, r.y + r.h)] { if r.w > 54.0 { f.fill(box(x - 10.0, y - 2.5, 20.0, 5.0), knob) } }
+    for (x, y) in [(r.x, r.y + r.h * 0.5), (r.x + r.w, r.y + r.h * 0.5)] { if r.h > 54.0 { f.fill(box(x - 2.5, y - 10.0, 5.0, 20.0), knob) } }
+    f.knobs(r, 4.5)
+}
+fn Face.knobs(mut f: Face, r: tensei.Box4, by: f64) { let th = f.th(); for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)] { f.fill(box(x - by, y - by, by * 2.0, by * 2.0), Fill { tint: 0xffffff, corner: by, edge: .Some(th.accent), edge_w: 1.5, lift: 0.1 }) } }
+fn Face.badge(mut f: Face, sh: ui.Window, x: f64, y: f64, t: str) needs { ui.WindowHost } {
+    let w = wide(sh, t, 11.0, MEDIUM) + 14.0
+    f.fill(box(x, y, w, 20.0), Fill { tint: 0x0b0c10, alpha: 0.8, corner: 6.0 })
+    let _ = f.words(sh, x + 7.0, y + 10.0, w, t, 11.0, MEDIUM, 0xffffff)
 }
 
 /// A field of a form while it is written in: its own letters, where they will be.
@@ -690,13 +756,20 @@ fn Face.head(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = f.words(sh, x + 11.0, mid, std.f64.max(right + 10.0 - x, 0.0), of, 12.0, SANS, tensei.mix(on, th.text, 0.6))
 }
 
-fn Face.tools(f: Face) -> Vec<Tool> { match f.s.base() { .Select => CHOOSING[..].to_vec(), .Edit => MARKING[..].to_vec(), .Grid => SORTING[..].to_vec(), .Snip => TAKING[..].to_vec(), .Studio => DRESSING[..].to_vec(), _ => READING[..].to_vec() } }
+fn Face.tools(f: Face) -> Vec<Tool> { match f.s.base() { .Select => CHOOSING[..].to_vec(), .Edit => f.marking(), .Grid => SORTING[..].to_vec(), .Snip => TAKING[..].to_vec(), .Studio => DRESSING[..].to_vec(), _ => READING[..].to_vec() } }
+fn Face.marking(f: Face) -> Vec<Tool> {
+    if f.s.mode is .Crop { return CROPPING[..].to_vec() }
+    if !f.s.on_picture() { return MARKING[..].to_vec() }
+    let out: Vec<Tool> = []
+    for t in MARKING { out.push(t.clone()); if t.icon == "image" { out.push(CROP.clone()) } }
+    out
+}
 pub fn Face.tool(f: Face, i: u64) -> str { let all = f.tools(); if i < all.len() { all[i].does.clone() } else { "" } }
 
 fn Face.lit(f: Face, t: Tool) -> bool {
     let s = f.s.clone_marks()
     match f.s.base() {
-        .Edit => match t.icon { "pen" => s.0 is .Some(.Pen), "arrow" => s.0 is .Some(.Arrow), "frame" => s.0 is .Some(.Frame), "text" => s.0 is .Some(.Text), "hide" => s.0 is .Some(.Hide), _ => false }
+        .Edit => match t.icon { "glow" => s.0 is .Some(.Glow), "pen" => s.0 is .Some(.Pen), "arrow" => s.0 is .Some(.Arrow), "frame" => s.0 is .Some(.Frame), "text" => s.0 is .Some(.Text), "hide" => s.0 is .Some(.Hide), _ => false }
         .Studio => match t.icon { "arrow" => s.1 is .Arrow, "pen" => s.1 is .Pen, "frame" => s.1 is .Frame, "glow" => s.1 is .Glow, "text" => s.1 is .Text, "smear" => s.1 is .Smear, _ => false }
         .Read | .Side => match t.icon { "list" => f.s.beside is .Some(.Chapters), "note" => f.s.beside is .Some(.Notes), _ => false }
         _ => false
@@ -717,7 +790,7 @@ fn Face.foot(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     let wide_ = 0.0f64
     for t in all { wide_ += 34.0; if t.gap { wide_ += 14.0 } }
     // Colours to choose from stand beside the tools they are for.
-    let hues: u64 = match f.s.base() { .Edit | .Studio => 8, .Select => 6, _ => 0 }
+    let hues: u64 = match f.s.base() { .Edit => if f.s.mode is .Crop || f.s.on_picture() { 0 } else if f.s.glowing() { 6 } else { 8 }, .Studio => 8, .Select => 6, _ => 0 }
     let step = if f.w < 510.0 { 17.0 } else { 20.0f64 }
     let more = if hues > 0 { hues.to_f64() * step + 14.0 } else { 0.0 }
     let x = ((f.w - wide_ - more) * 0.5).round()

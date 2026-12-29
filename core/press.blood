@@ -76,6 +76,7 @@ fn Session.key(mut s: Session, k: Key) needs { std.sys.Fs } {
         .Rename => match k.ch { ESC => s.uncover(), ENTER => s.rename_now(), _ => if s.line.key(k) { s.rev += 1 } }
         .Sign => s.sign_key(k)
         .Snip => s.snip_key(k)
+        .Crop => s.crop_key(k)
         .Studio => s.studio_key(k)
         .Shelf => s.shelf_key(k)
         .Grid => s.grid_key(k)
@@ -176,6 +177,7 @@ fn Session.read_key(mut s: Session, k: Key) needs { std.sys.Fs } {
         'V' => s.begin_select(true)
         'e' => s.begin_edit()
         'x' => s.begin_snip()
+        's' => s.pick_tool(.Glow)
         'X' => s.pick_tool(.Hide)
         'S' => s.pick_tool(.Sign)
         'I' => s.asks.push(.Pick(.Image))
@@ -347,10 +349,11 @@ fn Session.edit_key(mut s: Session, k: Key) needs { std.sys.Fs } {
     let _ = turn
     match k.ch {
         ESC | 'q' => if s.draft is .Some(_) { s.draft = .None; s.grab = .None } else if on { s.picked = .None } else if s.tool is .Some(_) { s.tool = .None } else { s.mode = .Read }
+        'm' => s.pick_tool(.Glow)
         'p' => s.pick_tool(.Pen)
         'A' => s.pick_tool(.Arrow)
         's' => s.pick_tool(.Frame)
-        'i' => if on { s.write_on() } else { s.pick_tool(.Text) }
+        'i' => if on && !s.on_picture() { s.write_on() } else { s.pick_tool(.Text) }
         'S' => s.pick_tool(.Sign)
         'I' => s.asks.push(.Pick(.Image))
         'X' => s.pick_tool(.Hide)

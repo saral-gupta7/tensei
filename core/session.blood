@@ -3,7 +3,7 @@ namespace tensei
 
 /// What the keys go to.
 @derive(Copy, Eq)
-pub enum Mode { Home, Shelf, Read, Select, Edit, Write, Snip, Studio, Grid, Side, Menu, Search, Hints, Help, Sure, Settings, Export, Note, Password, Welcome, Sign, Rename }
+pub enum Mode { Home, Shelf, Read, Select, Edit, Write, Crop, Snip, Studio, Grid, Side, Menu, Search, Hints, Help, Sure, Settings, Export, Note, Password, Welcome, Sign, Rename }
 
 /// What a list is of.
 @derive(Copy, Eq)
@@ -154,6 +154,10 @@ pub struct Session {
 
     /// A part of a page, as it is seen from its top left.
     pub snip: Option<(u64, leaf.Area)> = .None
+    pub crop: Option<Crop> = .None
+    /// What is being pulled into shape, as it was when the pointer went down.
+    was: leaf.Area = leaf.Area {}
+    was_size: f64 = 1.0
     pub studio: Studio = Studio {}
     pub grid: u64 = 0
     pub grid_cols: u64 = 5
@@ -241,12 +245,12 @@ pub fn Session.here(s: Session) -> Option<(u64, u64)> { if s.vi() is .Some(v) { 
 pub fn Session.page(s: Session) -> u64 { if s.here() is .Some((v, d)) { std.num.min(s.views[v].here(), std.num.max(s.docs[d].len(), 1) - 1) } else { 0 } }
 
 /// What is under whatever is open over it.
-pub fn Session.base(s: Session) -> Mode { if s.over() { s.under } else if s.mode is .Write { if s.note_for is .Field(_, _) { .Read } else { .Edit } } else { s.mode } }
+pub fn Session.base(s: Session) -> Mode { if s.over() { s.under } else if s.mode is .Write { if s.note_for is .Field(_, _) { .Read } else { .Edit } } else if s.mode is .Crop { .Edit } else { s.mode } }
 pub fn Session.over(s: Session) -> bool { s.mode is .Menu | .Search | .Help | .Sure | .Settings | .Export | .Note | .Password | .Rename | .Sign }
 /// Whether a file is what is seen.
 pub fn Session.reading(s: Session) -> bool { !(s.base() is .Home | .Shelf | .Welcome | .Studio) && s.docs.len() > 0 }
 
-pub fn Session.cover(mut s: Session, m: Mode) { s.write_done(); if !s.over() { s.under = s.mode }; s.mode = m; s.wait = ""; s.count = ""; s.rev += 1 }
+pub fn Session.cover(mut s: Session, m: Mode) { s.put_down(); if !s.over() { s.under = s.mode }; s.mode = m; s.wait = ""; s.count = ""; s.rev += 1 }
 pub fn Session.uncover(mut s: Session) { if s.over() { s.mode = s.under }; if s.docs.len() == 0 && !(s.mode is .Home | .Shelf | .Welcome) { s.mode = .Home }; s.line = Line {}; s.naming = false; s.rev += 1; if s.mode is .Home { s.list_home() } }
 
 /// Every pane gets its place, and every page in it.
@@ -432,7 +436,7 @@ pub fn Session.close_pane(mut s: Session) {
     s.rev += 1
 }
 pub fn Session.go_pane(mut s: Session, w: Way) { if neighbour(s.placed, s.focus, w) is .Some(p) { s.focus_on(p) } }
-pub fn Session.focus_on(mut s: Session, p: u64) { if p == s.focus { return }; s.focus = p; s.sel = .None; s.picked = .None; s.hits = []; s.find_to = 0; s.rev += 1; if s.mode is .Select { s.mode = .Read } }
+pub fn Session.focus_on(mut s: Session, p: u64) { if p == s.focus { return }; s.put_down(); s.snip = .None; s.focus = p; s.sel = .None; s.picked = .None; s.hits = []; s.find_to = 0; s.rev += 1; if s.mode is .Select { s.mode = .Read } }
 
 pub fn Session.go_home(mut s: Session) needs { std.sys.Fs } {
     if s.over() { s.uncover() }

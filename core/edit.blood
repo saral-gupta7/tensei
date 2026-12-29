@@ -3,7 +3,7 @@ namespace tensei
 
 /// What the pointer holds on to between going down and coming up.
 @derive(Copy, Eq)
-pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Link(u64), Corner(leaf.P2), Letters, Old(u64) }
+pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Side(Hold), Link(u64), Corner(leaf.P2), Letters, Old(u64), Glow(Spot2) }
 
 @derive(Copy, Eq)
 pub enum Poke { Down, Move, Up }
@@ -377,7 +377,7 @@ fn Session.new_mark(s: Session, t: leaf.Sort, turn: u64) -> leaf.Mark { leaf.Mar
 
 /// Gives the picked mark another colour, or what will be drawn next.
 pub fn Session.dye(mut s: Session, h: u64) {
-    if h >= HUES.len() { return }
+    if h >= HUES.len() || h > 5 && s.glowing() { return }
     if s.picked_there() is .Some((d, p, i)) { if s.docs[d].sheets[p].marks[i].sort is .Image { s.say("A picture keeps its colours"); return } }
     let sort: leaf.Sort = if s.picked_there() is .Some((d, p, i)) { s.docs[d].keep(); s.docs[d].sheets[p].marks[i].tint = HUES[h]; s.docs[d].sheets[p].marks[i].sort } else if s.tool is .Some(t) { t } else if s.mode is .Select { .Glow } else { .Pen }
     match sort { .Glow => s.hue_glow = h, .Text | .Sign => s.hue_text = h, _ => s.hue_line = h }
@@ -400,7 +400,7 @@ pub fn Session.grow_mark(mut s: Session, k: f64) {
     if s.picked_there() is .Some((d, p, i)) {
         s.docs[d].keep()
         let m = s.docs[d].sheets[p].marks[i].scaled(k)
-        if m.sort is .Text { s.letters = m.size }
+        if m.sort is .Text { s.letters = m.size; s.say("Letters of ${tenth(m.size)}") }
         s.docs[d].sheets[p].marks[i] = m
         s.unmeasured()
     } else if s.tool is .Some(.Text) { s.letters = clampf(s.letters * k, 6.0, 90.0); s.say("Letters of ${tenth(s.letters)}") } else { s.thicker(k) }
@@ -444,6 +444,8 @@ fn Session.put_middle(mut s: Session, t: leaf.Sort) {
     let mid = g.seen(s.views[v].real(s.docs[d], p, s.views[v].w * 0.5, s.views[v].h * 0.45))
     let m = s.new_mark(t, g.turn)
     match t {
+        // The words are chosen with keys then, and marked with s.
+        .Glow => { s.tool = .None; s.mode = .Read; s.begin_select(false); return }
         .Arrow => m.lines = leaf.arrow(g.real(leaf.p2(mid.x - 50.0, mid.y + 26.0)), g.real(leaf.p2(mid.x + 50.0, mid.y - 26.0)), m.size)
         .Frame | .Hide => m.areas = [g.real_area(leaf.area(mid.x - 70.0, mid.y - 24.0, 140.0, 48.0))]
         .Text => { s.begin_words(p, g.real(mid)); return }
@@ -481,6 +483,7 @@ pub fn Session.write_on(mut s: Session) {
         let m = s.docs[d].sheets[p].marks[i].clone()
         s.fresh = false
         if m.sort is .Text { s.mode = .Edit; s.write_at(.Words(p, i), m.text.clone(), s.docs[d].undo.len(), s.docs[d].dirty, false); return }
+        if !m.file.is_empty() { s.begin_crop(); return }
         if m.sort is .Glow | .Under | .Strike { s.cover(.Note); s.note_for = .Comment(p, i) } else { return }
         s.line = Line.of(m.text.clone())
         s.rev += 1
@@ -588,19 +591,13 @@ pub fn Session.poke(mut s: Session, how: Poke, p: u64, at: leaf.P2, clicks: u32,
 fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, add: bool, far: f64) {
     s.from = at
     s.moved = false
-    if s.mode is .Write { s.aim_at(at, add, clicks); s.grab = .Letters; return }
+    if s.mode is .Write { if s.hold_corner(p, at, far) { return }; s.aim_at(at, add, clicks); s.grab = .Letters; return }
+    if s.mode is .Snip | .Crop { s.frame_down(d, p, at, clicks, far); return }
     let g = s.docs[d].geo(p)
-    if s.mode is .Snip {
-        let q = g.seen(at)
-        if s.snip is .Some((o, a)) { if o == p && a.holds(q) { s.grab = .PartCarry; return } }
-        s.snip = .Some((p, leaf.Area { x: q.x, y: q.y }))
-        s.grab = .Part
-        s.rev += 1
-        return
-    }
     if s.mode is .Edit {
         if s.tool is .Some(t) {
             match t {
+                .Glow => { s.glow_down(d, p, at, clicks, far, g.turn); return }
                 .Pen => { let m = s.new_mark(t, g.turn); m.lines = [[at]]; s.draft = .Some((p, m)); s.grab = .Draw }
                 .Text => { if s.mark_at(d, p, at) is .Some(i) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.picked = .Some((p, i)); s.write_on(); s.aim_at(at, false, 1); return } }; if s.old_words(d, p, at) is .Some(o) { s.write_old(d, p, o); s.aim_at(at, false, 1); return }; s.begin_words(p, at) }
                 _ => { s.draft = .Some((p, s.new_mark(t, g.turn))); s.grab = .Draw }
@@ -609,7 +606,7 @@ fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, a
             s.rev += 1
             return
         }
-        if s.corner_at(p, at, far) is .Some(o) { s.grab = .Corner(o); s.rev += 1; return }
+        if s.hold_corner(p, at, far) { return }
         if s.mark_at(d, p, at) is .Some(i) {
             s.twice = if s.picked is .Some(o) { o == (p, i) } else { false }
             s.picked = .Some((p, i))
@@ -647,13 +644,17 @@ fn Session.poke_move(mut s: Session, d: u64, p: u64, at: leaf.P2, add: bool) {
     if !s.moved && at.gap(s.from) < 2.0 { return }
     let first = !s.moved
     s.moved = true
-    let g = s.docs[d].geo(p)
     match s.grab {
         .Words(a) => {
             let .Some(n) = s.docs[d].leaf_at(p) else { return }
             let .Some(i) = letter_at(s.docs[d].leaves[n].text, at, 1.0e6) else { return }
             s.sel = .Some(Sel { from: a, to: Spot2 { page: p, i } })
             s.mode = .Select
+        }
+        .Glow(a) => {
+            let .Some(n) = s.docs[d].leaf_at(p) else { return }
+            let .Some(i) = letter_at(s.docs[d].leaves[n].text, at, 1.0e6) else { return }
+            s.sel = .Some(Sel { from: a, to: Spot2 { page: p, i } })
         }
         .Draw => if s.draft is .Some((q, m0)) {
             let m = m0.clone()
@@ -683,16 +684,59 @@ fn Session.poke_move(mut s: Session, d: u64, p: u64, at: leaf.P2, add: bool) {
         }
         .Corner(o) => if s.picked_there() is .Some((_, q, i)) {
             if q != p { return }
-            if first { s.docs[d].keep() }
-            let a = s.docs[d].sheets[p].marks[i].areas[0]
-            s.docs[d].sheets[p].marks[i].areas = [stretched(a, o, at)]
-            s.docs[d].rev += 1
+            if s.mode is .Write { if !s.hand.kept { s.docs[d].keep(); s.hand.kept = true }; s.hand.sized = true; s.caret = .None; s.lit = [] } else if first { s.docs[d].keep() }
+            s.pull_corner(d, p, i, o, at)
         }
-        .Part => { let a = g.seen(s.from); let b = g.seen(at); if s.snip is .Some((q, _)) { if q == p { s.snip = .Some((p, in_page(g, leaf.area_of(a, b)))) } } }
-        .PartCarry => { let a = g.seen(s.from); let b = g.seen(at); s.shift_part(b.x - a.x, b.y - a.y); s.from = at }
+        .Part | .PartCarry | .Side(_) => s.frame_move(d, p, at)
         _ => ()
     }
     s.rev += 1
+}
+
+/// The highlighter goes down: along the words when there are some, and over a part of the page when there are none, as in
+/// a scan or a drawing.
+fn Session.glow_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, far: f64, turn: u64) {
+    s.picked = .None
+    s.sel = .None
+    s.rev += 1
+    let hit: Option<u64> = if s.docs[d].leaf_at(p) is .Some(n) { letter_at(s.docs[d].leaves[n].text, at, far * 5.0) } else { .None }
+    let .Some(i) = hit else { s.draft = .Some((p, s.new_mark(.Glow, turn))); s.grab = .Draw; return }
+    let me = Spot2 { page: p, i }
+    if clicks >= 2 { s.sel = .Some(Sel { from: me, to: me }); s.sel_whole(if clicks == 2 { 'w' } else { 'p' }); let _ = s.mark_sel(.Glow); return }
+    s.grab = .Glow(me)
+}
+/// Whether highlighting is what is being done, or a highlight what is picked.
+pub fn Session.glowing(s: Session) -> bool { if s.picked_there() is .Some((d, p, i)) { s.docs[d].sheets[p].marks[i].sort is .Glow } else if s.mode is .Edit { s.tool is .Some(.Glow) } else { false } }
+
+/// Takes hold of a corner of what is picked, when the pointer is on one.
+fn Session.hold_corner(mut s: Session, p: u64, at: leaf.P2, far: f64) -> bool {
+    let .Some(o) = s.corner_at(p, at, far) else { return false }
+    let .Some((d, _, i)) = s.picked_there() else { return false }
+    s.grab = .Corner(o)
+    s.was = s.docs[d].sheets[p].marks[i].areas[0]
+    s.was_size = s.docs[d].sheets[p].marks[i].size
+    s.rev += 1
+    true
+}
+/// A picture grows to the pointer, and so do letters: in steps of half a point, so that they end at a size with a name.
+fn Session.pull_corner(mut s: Session, d: u64, p: u64, i: u64, o: leaf.P2, at: leaf.P2) {
+    let a = s.was
+    // The pointer may have gone down a little beside the corner.
+    let c = leaf.p2(if o.x > a.x + a.w * 0.5 { a.x } else { a.x + a.w }, if o.y > a.y + a.h * 0.5 { a.y } else { a.y + a.h })
+    let to = leaf.p2(c.x + at.x - s.from.x, c.y + at.y - s.from.y)
+    let k = std.f64.max(std.f64.max((to.x - o.x).abs() / a.w, (to.y - o.y).abs() / a.h), 10.0 / std.f64.max(a.w, a.h))
+    if s.docs[d].sheets[p].marks[i].sort is .Text {
+        // Along the words, or a hand that shakes would count for more than one that pulls.
+        let along = (to.x - o.x) * (c.x - o.x) + (to.y - o.y) * (c.y - o.y)
+        let size = clampf((s.was_size * along / (a.w * a.w + a.h * a.h) * 2.0).round() * 0.5, 4.0, 200.0)
+        k = size / s.was_size
+        s.docs[d].sheets[p].marks[i].size = size
+        s.letters = size
+    }
+    let (w, h) = (a.w * k, a.h * k)
+    s.docs[d].sheets[p].marks[i].areas = [leaf.area(if c.x < o.x { o.x - w } else { o.x }, if c.y < o.y { o.y - h } else { o.y }, w, h)]
+    s.docs[d].rev += 1
+    s.docs[d].dirty = true
 }
 
 fn Session.shift_from(mut s: Session, d: u64, p: u64, at: leaf.P2) {
@@ -715,76 +759,17 @@ fn Session.poke_up(mut s: Session, d: u64, p: u64, at: leaf.P2) needs { std.sys.
             if m.sort is .Pen { if m.lines[0].len() < 2 { let a = m.lines[0][0]; m.lines[0] = [a, leaf.p2(a.x + 0.4, a.y)] } else { m.lines[0] = leaf.smooth(m.lines[0]) } }
             if !small && !s.moved { s.rev += 1; return }
             s.add_mark(q, m)
-            // One goes on writing with a pen; what is drawn otherwise is likely to be moved next.
-            if m.sort is .Pen { s.picked = .None }
+            // One goes on with a pen and a highlighter; what is drawn otherwise is likely to be moved next.
+            if m.sort is .Pen | .Glow { s.picked = .None }
         }
-        .Part => if !s.moved { s.snip = .None }
+        .Part => if s.snip is .Some((_, a)) { if a.w < 3.0 || a.h < 3.0 { s.snip = .None } }
+        .Glow(_) => if s.moved { let _ = s.mark_sel(.Glow) } else { s.sel = .None; if s.mark_at(d, p, at) is .Some(i) { if s.docs[d].sheets[p].marks[i].sort is .Glow { s.pick(p, i) } } }
         // Pressed once more where it was picked before, without pulling: it is to be written in.
-        .Carry | .Corner(_) => if s.moved { s.list_notes() } else if was is .Carry && s.twice { if s.picked_there() is .Some((_, _, i)) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.write_on(); s.aim_at(at, false, 1) } } }
+        .Carry | .Corner(_) => if s.moved { s.list_notes(); if was is .Corner(_) { s.unmeasured() } } else if was is .Carry && s.twice { if s.picked_there() is .Some((_, _, i)) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.write_on(); s.aim_at(at, false, 1) } } }
         .Old(_) => if !s.moved { s.say("Press twice to write in it, or pull it elsewhere") }
         _ => ()
     }
     s.rev += 1
-}
-
-// ---------------------------------------------------------------- a part of a page
-
-fn in_page(g: leaf.Geo, a: leaf.Area) -> leaf.Area { let (w, h) = g.size(); a.meet(leaf.area(0.0, 0.0, w, h)) }
-
-pub fn Session.begin_snip(mut s: Session) {
-    let .Some((v, d)) = s.here() else { return }
-    s.sel = .None
-    s.picked = .None
-    s.mode = .Snip
-    if s.snip is .Some((p, _)) { let seen = false; for (q, _) in s.views[v].seen(0.0) { if q == p { seen = true } }; if seen { s.rev += 1; return } }
-    // Something to begin with, for the keys: the middle of what is seen.
-    let p = s.views[v].near(s.views[v].w * 0.5, s.views[v].h * 0.4)
-    let g = s.docs[d].geo(p)
-    let a = g.seen(s.views[v].real(s.docs[d], p, s.views[v].w * 0.5, s.views[v].h * 0.4))
-    let (w, _) = g.size()
-    s.snip = .Some((p, in_page(g, leaf.area(a.x - w * 0.3, a.y - w * 0.15, w * 0.6, w * 0.3))))
-    s.rev += 1
-}
-fn Session.shift_part(mut s: Session, dx: f64, dy: f64) {
-    let .Some((_, d)) = s.here() else { return }
-    if s.snip is .Some((p, a)) { let (w, h) = s.docs[d].geo(p).size(); s.snip = .Some((p, leaf.Area { x: clampf(a.x + dx, 0.0, std.f64.max(w - a.w, 0.0)), y: clampf(a.y + dy, 0.0, std.f64.max(h - a.h, 0.0)), ..a })); s.rev += 1 }
-}
-fn Session.size_part(mut s: Session, dx: f64, dy: f64) {
-    let .Some((_, d)) = s.here() else { return }
-    if s.snip is .Some((p, a)) { s.snip = .Some((p, in_page(s.docs[d].geo(p), leaf.Area { w: std.f64.max(a.w + dx, 8.0), h: std.f64.max(a.h + dy, 8.0), ..a }))); s.rev += 1 }
-}
-/// Has the part drawn, large, for the studio or the clipboard.
-pub fn Session.take_part(mut s: Session, copy: bool) {
-    let .Some((_, d)) = s.here() else { return }
-    let .Some((p, a)) = s.snip else { return }
-    if a.w < 3.0 || a.h < 3.0 { s.say("Draw round something first"); return }
-    let k = clampf(4200.0 / std.f64.max(a.w, a.h), 0.5, 4.0)
-    s.queue.push(.Shot { file: s.docs[d].file(p), sheet: s.docs[d].sheets[p].clone(), geo: s.docs[d].geo(p), look: leaf.Look { k, x: a.x * k, y: a.y * k, w: std.num.max((a.w * k).round().to_u64(), 1), h: std.num.max((a.h * k).round().to_u64(), 1) }, copy })
-    s.doing = "Drawing it…"
-    if copy { s.mode = .Read; s.snip = .None }
-    s.rev += 1
-}
-fn Session.snip_key(mut s: Session, k: Key) {
-    let n = if s.count.is_empty() { 1.0 } else { std.num.parse_f64(s.count) ?? 1.0 }
-    if k.ch >= '1' && k.ch <= '9' || k.ch == '0' && !s.count.is_empty() { s.count = "${s.count}${std.text.from_scalar(k.ch)}"; return }
-    s.count = ""
-    let q = 8.0 * n
-    match k.ch {
-        ESC | 'q' | 'x' => { s.mode = .Read; s.snip = .None; s.rev += 1 }
-        'h' | LEFT => s.shift_part(0.0 - q, 0.0)
-        'l' | RIGHT => s.shift_part(q, 0.0)
-        'k' | UP => s.shift_part(0.0, 0.0 - q)
-        'j' | DOWN => s.shift_part(0.0, q)
-        'H' => s.size_part(0.0 - q, 0.0)
-        'L' => s.size_part(q, 0.0)
-        'K' => s.size_part(0.0, 0.0 - q)
-        'J' => s.size_part(0.0, q)
-        32 => if s.here() is .Some((_, d)) { let p = s.page(); let (w, h) = s.docs[d].geo(p).size(); s.snip = .Some((p, leaf.area(0.0, 0.0, w, h))); s.rev += 1 }
-        'y' => s.take_part(true)
-        ENTER | 'e' => s.take_part(false)
-        _ => ()
-    }
-    if s.snip is .Some((p, a)) { if s.here() is .Some((_, d)) { if s.mode is .Snip && k.ch != 32 { s.bring(p, s.docs[d].geo(p).real_area(leaf.Area { h: std.f64.min(a.h, 200.0), ..a })) } } }
 }
 
 /// The tool in the hand, on a page and in the studio.

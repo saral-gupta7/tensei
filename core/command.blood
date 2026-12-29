@@ -472,7 +472,7 @@ pub fn Session.turn_view(mut s: Session, by: u64) { if s.di() is .Some(d) { s.do
 
 // ---------------------------------------------------------------- commands
 
-const NAMES: [str; 75] = ["welcome", "open", "o", "e", "edit", "home", "library", "folder", "w", "wq", "x", "q", "qa", "saveas", "export", "merge", "notes", "marks", "theme", "colorscheme", "glass", "calm", "present", "print", "info", "reveal", "rename", "tint", "trim", "long", "twin", "one", "fit", "zoom", "rotate", "turn", "contents", "pages", "find", "search", "grep", "ocr", "scroll", "split", "vsplit", "only", "close", "map", "unmap", "set", "undo", "redo", "tool", "sign", "copy", "path", "delete", "help", "settings", "files", "docs", "reload", "restore", "command", "quit", "capture", "select", "hints", "dictionary", "sort", "full", "first", "last", "bn", "bp"]
+const NAMES: [str; 77] = ["welcome", "open", "o", "e", "edit", "home", "library", "folder", "w", "wq", "x", "q", "qa", "saveas", "export", "merge", "notes", "marks", "theme", "colorscheme", "glass", "calm", "present", "print", "info", "reveal", "rename", "tint", "trim", "long", "twin", "one", "fit", "zoom", "rotate", "turn", "contents", "pages", "find", "search", "grep", "ocr", "scroll", "split", "vsplit", "only", "close", "map", "unmap", "set", "undo", "redo", "tool", "sign", "copy", "path", "delete", "help", "settings", "files", "docs", "reload", "restore", "command", "quit", "capture", "crop", "highlight", "select", "hints", "dictionary", "sort", "full", "first", "last", "bn", "bp"]
 fn is_command(w: str) -> bool { for n in NAMES { if n == w { return true } }; false }
 
 /// Does what a line says.
@@ -551,11 +551,13 @@ pub fn Session.run(mut s: Session, l: str) needs { std.sys.Fs } {
         "set" => if !s.set_one(rest) { s.warn("There is nothing called “$rest” to set") } else { s.fit() }
         "undo" => s.undo()
         "redo" => s.redo()
-        "tool" => match rest { "pen" => s.pick_tool(.Pen), "arrow" => s.pick_tool(.Arrow), "frame" => s.pick_tool(.Frame), "text" => s.pick_tool(.Text), "redact" => s.pick_tool(.Hide), _ => s.begin_edit() }
+        "tool" => match rest { "highlight" => s.pick_tool(.Glow), "pen" => s.pick_tool(.Pen), "arrow" => s.pick_tool(.Arrow), "frame" => s.pick_tool(.Frame), "text" => s.pick_tool(.Text), "redact" => s.pick_tool(.Hide), _ => s.begin_edit() }
         "sign" => s.pick_tool(.Sign)
         "image" | "picture" => if none { s.asks.push(.Pick(.Image)) } else { s.add_pictures([rest], .None) }
         "update" => s.check_update(true)
         "capture" => s.begin_snip()
+        "crop" => s.begin_crop()
+        "highlight" => if s.mode is .Select { let _ = s.mark_sel(.Glow) } else { s.pick_tool(.Glow) }
         "select" => s.begin_select(false)
         "hints" => s.begin_hints()
         "dictionary" => if none { s.look_up() } else { s.ask_meaning(rest) }

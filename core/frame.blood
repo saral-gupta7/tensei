@@ -1,0 +1,216 @@
+/// Frames that are pulled into shape: round a part of a page that is captured, and round what is to stay of a picture.
+/// Both are counted on the page as it is seen, from its top left.
+namespace tensei
+
+/// The sides of a frame that are held: less than 0 is the left or the top one, more the right or the lower one.
+@derive(Copy, Eq)
+pub struct Hold { pub x: i64 = 0, pub y: i64 = 0 }
+
+/// A picture that is being cropped: all of it, what stays, and what stayed before.
+@derive(Copy)
+pub struct Crop { pub page: u64, pub at: u64, pub whole: leaf.Area, pub keep: leaf.Area, was: leaf.Area }
+
+const LEAST: f64 = 6.0
+
+fn side_at(v: f64, lo: f64, hi: f64, far: f64) -> i64 {
+    // On a small one the middle still moves it.
+    let in_ = std.f64.min(far, (hi - lo) * 0.25)
+    if v > hi - in_ && v <= hi + far { 1 } else if v < lo + in_ && v >= lo - far { 0 - 1 } else { 0 }
+}
+/// What of a frame is under the pointer: a corner, a side, or nothing.
+pub fn hold_at(a: leaf.Area, p: leaf.P2, far: f64) -> Option<Hold> {
+    if !a.grow(far).holds(p) { return .None }
+    let h = Hold { x: side_at(p.x, a.x, a.x + a.w, far), y: side_at(p.y, a.y, a.y + a.h, far) }
+    if h.x == 0 && h.y == 0 { .None } else { .Some(h) }
+}
+/// `a` with the sides that are held moved, no further than `room` and never past the other side.
+pub fn pulled(a: leaf.Area, h: Hold, dx: f64, dy: f64, room: leaf.Area) -> leaf.Area {
+    let (x0, y0, x1, y1) = (a.x, a.y, a.x + a.w, a.y + a.h)
+    let (w, t) = (std.f64.min(LEAST, a.w), std.f64.min(LEAST, a.h))
+    if h.x < 0 { x0 = clampf(x0 + dx, room.x, x1 - w) }
+    if h.x > 0 { x1 = clampf(x1 + dx, x0 + w, room.x + room.w) }
+    if h.y < 0 { y0 = clampf(y0 + dy, room.y, y1 - t) }
+    if h.y > 0 { y1 = clampf(y1 + dy, y0 + t, room.y + room.h) }
+    leaf.area(x0, y0, x1 - x0, y1 - y0)
+}
+fn slid(a: leaf.Area, dx: f64, dy: f64, room: leaf.Area) -> leaf.Area { leaf.Area { x: clampf(a.x + dx, room.x, std.f64.max(room.x + room.w - a.w, room.x)), y: clampf(a.y + dy, room.y, std.f64.max(room.y + room.h - a.h, room.y)), ..a } }
+
+fn all_of(g: leaf.Geo) -> leaf.Area { let (w, h) = g.size(); leaf.area(0.0, 0.0, w, h) }
+fn in_page(g: leaf.Geo, a: leaf.Area) -> leaf.Area { a.meet(all_of(g)) }
+
+/// The frame there is now: its page, where it is, and how far it may go.
+pub fn Session.framed(s: Session) -> Option<(u64, leaf.Area, leaf.Area)> {
+    let .Some((_, d)) = s.here() else { return .None }
+    if s.mode is .Crop { if s.crop is .Some(c) { return .Some((c.page, c.keep, c.whole)) }; return .None }
+    if !(s.base() is .Snip) { return .None }
+    if s.snip is .Some((p, a)) { if p < s.docs[d].len() { return .Some((p, a, all_of(s.docs[d].geo(p)))) } }
+    .None
+}
+fn Session.reframe(mut s: Session, a: leaf.Area) {
+    if s.mode is .Crop { if s.crop is .Some(c) { s.crop = .Some(Crop { keep: a, ..c }) } } else if s.snip is .Some((p, _)) { s.snip = .Some((p, a)) }
+    s.rev += 1
+}
+
+fn Session.frame_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, far: f64) {
+    let q = s.docs[d].geo(p).seen(at)
+    if s.framed() is .Some((o, a, _)) { if o == p {
+        s.was = a
+        if hold_at(a, q, far * 1.6) is .Some(h) { s.grab = .Side(h); s.rev += 1; return }
+        if a.holds(q) {
+            if clicks == 2 { if s.mode is .Crop { s.crop_done(true) } else { s.take_part(false) }; return }
+            s.grab = .PartCarry
+            s.rev += 1
+            return
+        }
+    } }
+    if s.mode is .Crop {
+        // Beside the picture one is done with it.
+        let on = if s.crop is .Some(c) { c.page == p && c.whole.holds(q) } else { false }
+        if !on { s.crop_done(true); s.picked = .None }
+        return
+    }
+    s.snip = .None
+    s.grab = .Part
+    s.rev += 1
+}
+fn Session.frame_move(mut s: Session, d: u64, p: u64, at: leaf.P2) {
+    let g = s.docs[d].geo(p)
+    let a = g.seen(s.from)
+    let b = g.seen(at)
+    if s.grab is .Part { s.snip = .Some((p, in_page(g, leaf.area_of(a, b)))); return }
+    let .Some((_, _, room)) = s.framed() else { return }
+    if s.grab is .Side(h) { s.reframe(pulled(s.was, h, b.x - a.x, b.y - a.y, room)) } else { s.reframe(slid(s.was, b.x - a.x, b.y - a.y, room)) }
+}
+
+/// The same with keys. True when it was one of them.
+fn Session.frame_key(mut s: Session, k: Key, by: f64) -> bool {
+    let .Some((_, a, room)) = s.framed() else { return false }
+    let right = Hold { x: 1 }
+    let low = Hold { y: 1 }
+    match k.ch {
+        'h' | LEFT => s.reframe(slid(a, 0.0 - by, 0.0, room))
+        'l' | RIGHT => s.reframe(slid(a, by, 0.0, room))
+        'k' | UP => s.reframe(slid(a, 0.0, 0.0 - by, room))
+        'j' | DOWN => s.reframe(slid(a, 0.0, by, room))
+        'H' => s.reframe(pulled(a, right, 0.0 - by, 0.0, room))
+        'L' => s.reframe(pulled(a, right, by, 0.0, room))
+        'K' => s.reframe(pulled(a, low, 0.0, 0.0 - by, room))
+        'J' => s.reframe(pulled(a, low, 0.0, by, room))
+        _ => return false
+    }
+    true
+}
+
+// ---------------------------------------------------------------- a part of a page
+
+/// Everything goes dim, and what is drawn round comes out of it. Nothing is chosen to begin with.
+pub fn Session.begin_snip(mut s: Session) {
+    if s.here() is .None { return }
+    s.put_down()
+    s.sel = .None
+    s.picked = .None
+    s.tool = .None
+    s.grab = .None
+    s.snip = .None
+    s.mode = .Snip
+    s.rev += 1
+}
+/// Has the part drawn, large, for the studio or the clipboard.
+pub fn Session.take_part(mut s: Session, copy: bool) {
+    let .Some((_, d)) = s.here() else { return }
+    let .Some((p, a)) = s.snip else { s.say("Drag over what you want first. Space takes all of the page"); return }
+    if a.w < 3.0 || a.h < 3.0 { s.say("Drag over what you want first. Space takes all of the page"); return }
+    let k = clampf(4200.0 / std.f64.max(a.w, a.h), 0.5, 4.0)
+    s.queue.push(.Shot { file: s.docs[d].file(p), sheet: s.docs[d].sheets[p].clone(), geo: s.docs[d].geo(p), look: leaf.Look { k, x: a.x * k, y: a.y * k, w: std.num.max((a.w * k).round().to_u64(), 1), h: std.num.max((a.h * k).round().to_u64(), 1) }, copy })
+    s.doing = "Drawing it…"
+    if copy { s.mode = .Read; s.snip = .None }
+    s.rev += 1
+}
+fn Session.snip_key(mut s: Session, k: Key) {
+    let .Some((v, d)) = s.here() else { s.mode = .Read; return }
+    let n = if s.count.is_empty() { 1.0 } else { std.num.parse_f64(s.count) ?? 1.0 }
+    if k.ch >= '1' && k.ch <= '9' || k.ch == '0' && !s.count.is_empty() { s.count = "${s.count}${std.text.from_scalar(k.ch)}"; return }
+    s.count = ""
+    if s.frame_key(k, 8.0 * n) { if s.snip is .Some((p, a)) { s.bring(p, s.docs[d].geo(p).real_area(leaf.Area { h: std.f64.min(a.h, 200.0), ..a })) }; return }
+    match k.ch {
+        ESC | 'q' | 'x' => { s.mode = .Read; s.snip = .None; s.grab = .None; s.rev += 1 }
+        32 => { let p = s.page(); s.snip = .Some((p, all_of(s.docs[d].geo(p)))); s.rev += 1 }
+        'y' => s.take_part(true)
+        ENTER | 'e' => s.take_part(false)
+        // As long as nothing is chosen one can still go to it.
+        'j' | DOWN => s.scroll(72.0 * n)
+        'k' | UP => s.scroll(-72.0 * n)
+        'h' | LEFT => { s.views[v].leaf_by(0 - 1, s.docs[d].len()); s.fit(); s.rev += 1 }
+        'l' | RIGHT => { s.views[v].leaf_by(1, s.docs[d].len()); s.fit(); s.rev += 1 }
+        '+' | '=' => s.zoom(1.15)
+        '-' => s.zoom(1.0 / 1.15)
+        _ => ()
+    }
+}
+
+// ---------------------------------------------------------------- a part of a picture
+
+/// Whether what is picked is a picture.
+pub fn Session.on_picture(s: Session) -> bool { if s.picked_there() is .Some((d, p, i)) { !s.docs[d].sheets[p].marks[i].file.is_empty() && s.docs[d].sheets[p].marks[i].areas.len() > 0 } else { false } }
+
+pub fn Session.begin_crop(mut s: Session) {
+    let .Some((_, d)) = s.here() else { return }
+    s.put_down()
+    if !s.on_picture() {
+        // The one on this page, when nothing says which.
+        let p = s.page()
+        for i in 0..s.docs[d].sheets[p].marks.len() { if !s.docs[d].sheets[p].marks[i].file.is_empty() { s.picked = .Some((p, i)) } }
+    }
+    if !s.on_picture() { s.say("Put a picture on the page first, then crop it"); return }
+    let .Some((_, p, i)) = s.picked_there() else { return }
+    let g = s.docs[d].geo(p)
+    let m = s.docs[d].sheets[p].marks[i].clone()
+    let keep = g.seen_area(m.areas[0])
+    s.crop = .Some(Crop { page: p, at: i, whole: g.seen_area(m.whole(g)), keep, was: keep })
+    s.sel = .None
+    s.tool = .None
+    s.grab = .None
+    s.mode = .Crop
+    s.note = ""
+    s.bring(p, m.areas[0])
+    s.rev += 1
+}
+/// Keeps what is in the frame, or leaves the picture as it was. All of it stays at hand until the file is saved.
+pub fn Session.crop_done(mut s: Session, keep: bool) {
+    if !(s.mode is .Crop) { return }
+    s.mode = .Edit
+    s.grab = .None
+    s.rev += 1
+    let was = s.crop
+    s.crop = .None
+    let .Some(c) = was else { return }
+    let .Some((d, p, i)) = s.picked_there() else { return }
+    if !keep || c.keep == c.was || p != c.page || i != c.at { return }
+    s.docs[d].keep()
+    let g = s.docs[d].geo(p)
+    let m = s.docs[d].sheets[p].marks[i].clone()
+    // In parts of the picture, the way up it stands.
+    let u = leaf.Geo { turn: m.turn, ..g }
+    let a = u.seen_area(g.real_area(c.whole))
+    let b = u.seen_area(g.real_area(c.keep))
+    let cut = leaf.area(clampf((b.x - a.x) / a.w, 0.0, 1.0), clampf((b.y - a.y) / a.h, 0.0, 1.0), clampf(b.w / a.w, 0.0, 1.0), clampf(b.h / a.h, 0.0, 1.0))
+    m.cut = if cut.w > 0.9995 && cut.h > 0.9995 { leaf.ALL } else { cut }
+    m.areas = [g.real_area(c.keep)]
+    s.docs[d].sheets[p].marks[i] = m
+    s.list_notes()
+}
+fn Session.crop_key(mut s: Session, k: Key) {
+    if s.crop is .None || !s.on_picture() { s.mode = .Edit; s.rev += 1; return }
+    if s.frame_key(k, 4.0) { return }
+    match k.ch {
+        ESC | 'q' | 'u' => s.crop_done(false)
+        ENTER | 'c' => s.crop_done(true)
+        32 | '0' => if s.crop is .Some(c) { s.reframe(c.whole) }
+        '+' | '=' => s.zoom(1.15)
+        '-' => s.zoom(1.0 / 1.15)
+        _ => ()
+    }
+}
+
+/// Done with whatever is under the hand: words that are written, and a picture that is cropped.
+pub fn Session.put_down(mut s: Session) { s.write_done(); s.crop_done(true) }

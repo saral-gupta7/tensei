@@ -17,14 +17,14 @@
 ## What it does
 
 - **Read.** Scroll, jump, search, follow links by letters, trim margins, one page, two, or all in a row. It remembers where you were, and reads a file again when it changes on disk.
-- **Mark.** Highlight, underline, strike out and comment. Draw with a pen, a thin arrow or a frame, or write on the page. Other readers can open and change these marks.
-- **Write.** Text goes straight onto the page: press where it is to begin, and type. `Enter` begins a new line, and `Esc` or a press elsewhere is the end of it. Press twice on text to write in it again, also once it is saved. Forms are filled in the same way.
+- **Mark.** Take the highlighter with `s` or its button and pull it over the words, or over any part of a page that has none. Underline, strike out and comment. Draw with a pen, a thin arrow or a frame, or write on the page. Other readers can open and change these marks.
+- **Write.** Text goes straight onto the page: press where it is to begin, and type. `Enter` begins a new line, and `Esc` or a press elsewhere is the end of it. Pull a corner to make the letters larger or smaller. Press twice on text to write in it again, also once it is saved. Forms are filled in the same way.
 - **Sign.** Draw a signature or take it from a photo, whose paper is removed. It is a picture, not a certificate.
-- **Pictures.** Drop one on the page, paste it, or press `I` or the button. Move it with the pointer and pull a corner to size it. Once the file is saved it is part of the page.
+- **Pictures.** Drop one on the page, paste it, or press `I` or the button. Move it with the pointer and pull a corner to size it. `c`, or a double press, crops it, and all of it stays at hand until you save. Once the file is saved it is part of the page.
 - **Cover for good.** `X` takes the words out of the file when you save. The page becomes a picture, with the other words still under it.
 - **Pages.** Cut, copy, paste, turn, move and merge them.
 - **Export.** PDF, pictures, text or notes. Choose how hard a PDF is pressed, or type the size it may have.
-- **Capture.** Take a part of a page as a picture, with a ground, corners, a shadow, arrows, words and smears.
+- **Capture.** `x` dims the window: drag over what you want, pull its edges until it is right, and `Enter` makes it a picture, with a ground, corners, a shadow, arrows, words and smears.
 - **Find.** Home shows the folders with PDFs in them as tiles: `h` `j` `k` `l` and `Enter`, or a click. Typing finds any folder or PDF by its name, and `g/` finds words in every PDF of a folder.
 - **Scans.** `go` reads their words, so that they can be found and copied.
 - **Look.** 30 themes out of anime and fiction, a window of glass, and pages in the colours of the theme.
@@ -51,10 +51,11 @@
 
 | Marking | |
 | --- | --- |
+| `s` | the highlighter |
 | `v`, then `w` `)` `}` | choose words |
 | `s` `_` `-` `c` `y` `X` | highlight, underline, strike out, comment, copy, cover |
-| `e`, then `p` `A` `s` `i` `S` `X` | pen, arrow, frame, words, signature, cover |
-| `I` | put a picture on the page |
+| `e`, then `m` `p` `A` `s` `i` `S` `X` | highlighter, pen, arrow, frame, words, signature, cover |
+| `I`, `c` | put a picture on the page, crop it |
 | `x` | capture a part of the page |
 | `Tab`, `Space` | next field of a form, tick it |
 | `gn`, `:notes` | marks in a list, or as Markdown |

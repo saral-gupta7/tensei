@@ -255,3 +255,70 @@ test "one writes on the page with the pointer and the Mac’s keys, and news sta
         }?
     }
 }
+
+test "capturing dims the window, the pointer says what it would do, and the new tools are in the bars" {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.ProcSys, std.sys.FsSys, std.sys.Host, leaf.Mac } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            plain("$dir/red.png", 400, 200, false, "png")
+            let sh = ui.Window.open(1200.0, 900.0, "Tensei", .Dark, .Headless { scale: ui.BackingScale.Retina2x })
+            dress(mut sh)
+            let q = Seen { a: App { f: Face { s: tensei.new_session(), w: 1200.0, h: 900.0, still: true } }, sc: ui.Scene.open<Msg>(256, 1200.0, 900.0), desk: leaf.Desk {} }
+            q.a.f.scale = 2.0
+            q.a.f.s.store = "$dir/store"
+            q.a.f.fit()
+            q.a.f.s.open([path.clone()])
+            q.settle(mut sh)
+            ui.dispatch(mut q.sc, mut q.a, Msg.Start)
+            q.settle(mut sh)
+            for i in 0..READING.len() { if READING[i].icon == "snip" { assert q.press(mut sh, .Tool(i)) } }
+            assert q.a.f.s.mode is .Snip && q.a.f.s.snip is .None
+            q.hear(mut sh, ui.Input.Move { x: 500.0, y: 400.0 })
+            assert q.a.points().1 is .Cross
+            // The bar at the top is dim like the rest, and does nothing.
+            q.pull(mut sh, 1180.0, 20.0, 1180.0, 20.0)
+            assert q.a.f.s.mode is .Snip
+            q.pull(mut sh, 400.0, 300.0, 700.0, 500.0)
+            let z = q.a.f.s.views[0].zoom
+            assert ((q.a.f.s.snip ?? (9, leaf.Area {})).1.w * z - 300.0).abs() < 1.0
+            q.hear(mut sh, ui.Input.Move { x: 700.0, y: 500.0 }); assert q.a.points().1 == Shape.Edge(12)
+            q.hear(mut sh, ui.Input.Move { x: 400.0, y: 400.0 }); assert q.a.points().1 == Shape.Edge(2)
+            q.hear(mut sh, ui.Input.Move { x: 550.0, y: 400.0 }); assert q.a.points().1 is .Open
+            q.hear(mut sh, ui.Input.Move { x: 800.0, y: 400.0 }); assert q.a.points().1 is .Cross
+            q.pull(mut sh, 700.0, 500.0, 750.0, 550.0)
+            assert ((q.a.f.s.snip ?? (9, leaf.Area {})).1.w * z - 350.0).abs() < 1.0
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            assert q.a.f.s.mode is .Read
+            // The Mac knows all of these shapes.
+            for n in [1u64, 2, 4, 8, 3, 9, 6, 12] { Shape.Edge(n).show() }
+            Shape.Open.show(); Shape.Grip.show(); Shape.Cross.show()
+            // The highlighter is one press away, and takes what it is pulled over.
+            for i in 0..READING.len() { if READING[i].icon == "glow" { assert q.press(mut sh, .Tool(i)) } }
+            assert q.a.f.s.glowing()
+            let a = q.letter(0, 0)
+            let b = q.letter(0, 5)
+            q.hear(mut sh, ui.Input.Move { x: (a.x + 2.0).to_f32(), y: (a.y + a.h * 0.5).to_f32() })
+            assert q.a.points().0 is .Text
+            q.pull(mut sh, a.x + 1.0, a.y + a.h * 0.5, b.x + b.w * 0.5, b.y + b.h * 0.5)
+            assert q.a.f.s.docs[0].sheets[0].marks.len() == 1 && q.a.f.s.docs[0].sheets[0].marks[0].quote == "Page 1"
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            // The button for cropping is there once a picture is picked. A press beside the picture is done with it.
+            for t in q.a.f.tools() { assert t.icon != "crop" }
+            q.a.dropped(["$dir/red.png"], .Some((600.0, 500.0)))
+            q.settle(mut sh)
+            q.settle(mut sh)
+            let all = q.a.f.tools()
+            for i in 0..all.len() { if all[i].icon == "crop" { assert q.press(mut sh, .Tool(i)); break } }
+            assert q.a.f.s.mode is .Crop
+            let v = q.a.f.s.pane_box(q.a.f.s.views[0].pane)
+            let m = q.a.f.s.views[0].room_of(q.a.f.s.docs[0], 0, q.a.f.s.docs[0].sheets[0].marks[1].areas[0])
+            q.pull(mut sh, m.x + v.x, m.y + v.y + m.h * 0.5, m.x + v.x + m.w * 0.25, m.y + v.y + m.h * 0.5)
+            assert q.a.f.s.docs[0].sheets[0].marks[1].cut == leaf.ALL
+            q.pull(mut sh, 300.0, 800.0, 300.0, 800.0)
+            assert q.a.f.s.mode is .Edit
+            assert (q.a.f.s.docs[0].sheets[0].marks[1].cut.x - 0.25).abs() < 0.01
+            sh.close()
+        }?
+    }
+}

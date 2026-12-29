@@ -73,6 +73,15 @@ priv fn Run.rest(mut r: Run) needs { std.sys.Fs, leaf.Mac, std.sys.Process } {
 }
 priv fn Run.keys(mut r: Run, t: str) needs { std.sys.Fs, leaf.Mac, std.sys.Process } { for k in tensei.keys_of(t) { r.s.press(k); r.s.measure(); r.rest() } }
 /// The words on a page of a file, read afresh.
+/// The pointer down at one place, over to another, and up.
+priv fn Run.pull(mut r: Run, p: u64, a: leaf.P2, b: leaf.P2) needs { std.sys.Fs, leaf.Mac, std.sys.Process } {
+    r.s.poke(.Down, p, a, 1, false, 6.0)
+    for i in 1..=4u64 { let t = i.to_f64() / 4.0; if a != b { r.s.poke(.Move, p, leaf.p2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), 1, false, 6.0) } }
+    r.s.poke(.Up, p, b, 1, false, 6.0)
+    r.s.measure()
+    r.rest()
+}
+
 priv fn words(path: str, page: u64) -> str needs { leaf.Mac } { let d = leaf.Desk {}; let t = d.text(leaf.File { path: path.clone() }, page); let out = t.said(0, t.units.len()); d.close(); out }
 priv fn olds(path: str, page: u64) -> Vec<leaf.Old> needs { leaf.Mac } { let d = leaf.Desk {}; let t = d.text(leaf.File { path: path.clone() }, page); let out = t.olds.clone(); d.close(); out }
 /// How many dots of the first page are dark.
@@ -312,7 +321,27 @@ test "a part of a page becomes a picture" {
             let r = at("$dir/fruit.pdf", "$dir/store")
             r.keys(":capture<enter>")
             assert r.s.mode is .Snip
-            r.keys("LLJJ<enter>")
+            // Nothing is chosen to begin with, and nothing is taken then.
+            assert r.s.snip is .None
+            r.keys("<enter>y"); assert r.s.mode is .Snip
+            r.pull(0, leaf.p2(100.0, 700.0), leaf.p2(300.0, 600.0))
+            let a = (r.s.snip ?? (9, leaf.Area {})).1
+            assert (a.w - 200.0).abs() < 0.01 && (a.h - 100.0).abs() < 0.01
+            // A corner, a side, and its middle. As seen from the top left: the page is 792 tall.
+            r.pull(0, leaf.p2(301.0, 599.0), leaf.p2(341.0, 579.0))
+            let b = (r.s.snip ?? (9, leaf.Area {})).1
+            assert (b.w - 240.0).abs() < 0.01 && (b.h - 120.0).abs() < 0.01 && b.x == a.x && b.y == a.y
+            r.pull(0, leaf.p2(100.0, 650.0), leaf.p2(80.0, 500.0))
+            let c = (r.s.snip ?? (9, leaf.Area {})).1
+            assert (c.w - 260.0).abs() < 0.01 && c.h == b.h && (c.x - 80.0).abs() < 0.01
+            r.pull(0, leaf.p2(200.0, 650.0), leaf.p2(900.0, 650.0))
+            let e = (r.s.snip ?? (9, leaf.Area {})).1
+            assert (e.w - c.w).abs() < 0.01 && (e.x + e.w - 612.0).abs() < 0.01
+            // Elsewhere another one begins, and only a press lets go of it.
+            r.pull(0, leaf.p2(50.0, 300.0), leaf.p2(150.0, 200.0)); assert ((r.s.snip ?? (9, leaf.Area {})).1.w - 100.0).abs() < 0.01
+            r.pull(0, leaf.p2(400.0, 400.0), leaf.p2(400.0, 400.0)); assert r.s.snip is .None
+            r.keys("<space>"); assert (r.s.snip ?? (9, leaf.Area {})).1.w == 612.0
+            r.keys("HHKK<enter>")
             assert r.s.mode is .Studio
             r.keys("go<enter>")
             assert count(dir, ".png") == 1
@@ -633,6 +662,146 @@ test "a line that would leave the page goes on below" {
             assert m.text.contains("\n") && m.text.replace("\n", " ") == t
             assert m.areas[0].x + m.areas[0].w <= 612.0
             assert r.s.line.at == t.len()
+        }?
+    }
+}
+
+/// Red on the left, green on the right, and as many dots of either on a page.
+priv fn halves(path: str, w: u64, h: u64, kind: str) needs { std.sys.Fs, leaf.Mac } {
+    let px: Vec<u8> = []
+    for i in 0..w * h { if i % w < w / 2 { px.push(200); px.push(30); px.push(40) } else { px.push(20); px.push(160); px.push(60) }; px.push(255) }
+    let _ = try std.sys.Fs.write_atomic(path, leaf.encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px }, kind, 0.95))
+}
+priv fn greens(path: str, page: u64) -> u64 needs { leaf.Mac } {
+    let d = leaf.Desk {}
+    let f = leaf.File { path: path.clone() }
+    let g = d.facts(f).pages[page]
+    let (w, h) = g.size()
+    let n: u64 = 0
+    if d.draw(f, leaf.Sheet { page }, g, leaf.Look { w: w.to_u64(), h: h.to_u64(), k: 1.0 }) is .Some(i) { for k in 0..i.pixels.len() / 4 { if i.pixels[k * 4] < 90 && i.pixels[k * 4 + 1] > 120 && i.pixels[k * 4 + 2] < 110 { n += 1 } } }
+    d.close()
+    n
+}
+
+test "a picture is cropped, and what was cut off isn’t in the file" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            for (kind, turns) in [("png", 0u64), ("jpg", 0u64), ("png", 1u64)] {
+                let path = "$dir/$kind$turns.pdf"
+                std.sys.Fs.write_atomic(path, fruit())?
+                halves("$dir/two.$kind", 400, 200, kind)
+                let r = at(path, "$dir/store")
+                r.s.receive(["$dir/two.$kind"], .Some((0, leaf.p2(300.0, 300.0))))
+                r.rest()
+                // On a page that was turned after the picture was put there, right is another way.
+                for _ in 0..turns { r.keys("<esc>:turn<enter>"); r.keys("e<tab>") }
+                let a = r.s.docs[0].sheets[0].marks[0].areas[0]
+                let deep = r.s.docs[0].undo_deep()
+                r.keys("c"); assert r.s.mode is .Crop
+                // Let go of again nothing is changed.
+                r.keys("HH<esc>"); assert r.s.mode is .Edit && r.s.docs[0].undo_deep() == deep
+                r.keys("c")
+                // The right side, over to the middle.
+                r.pull(0, leaf.p2(a.x + a.w, a.mid().y), leaf.p2(a.x + a.w * 0.5, a.mid().y))
+                r.keys("<enter>")
+                let m = r.s.docs[0].sheets[0].marks[0].clone()
+                assert (m.areas[0].w - a.w * 0.5).abs() < 0.01 && (m.areas[0].h - a.h).abs() < 0.01 && (m.areas[0].x - a.x).abs() < 0.01
+                assert (m.cut.w - 0.5).abs() < 0.001 && m.cut.h > 0.999
+                // Sized and moved it is still that half, and all of it is there to choose from again.
+                let b = m.areas[0]
+                r.pull(0, leaf.p2(b.x, b.y), leaf.p2(b.x + b.w * 0.2, b.y + b.h * 0.2))
+                assert (r.s.docs[0].sheets[0].marks[0].areas[0].w - b.w * 0.8).abs() < 0.01
+                r.keys("L")
+                let c = r.s.docs[0].sheets[0].marks[0].areas[0]
+                r.keys("c")
+                let .Some(q) = r.s.crop else { assert false; return }
+                assert (std.f64.max(q.whole.w, q.whole.h) - a.w * 0.8).abs() < 0.01
+                r.keys("<space><enter>"); assert r.s.docs[0].sheets[0].marks[0].cut == leaf.ALL
+                r.keys("u"); r.keys("<tab>"); assert r.s.docs[0].sheets[0].marks[0].areas[0] == c
+                r.keys("<esc><esc>:w<enter>")
+                assert greens(path, 0) == 0
+                if turns == 0 { assert (reds(path, 0).to_f64() - c.w * c.h).abs() < c.w * c.h * 0.05 }
+                assert words(path, 0).contains("apple")
+            }
+        }?
+    }
+}
+
+test "letters are pulled larger by a corner, while they are written as well" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("ei")
+            r.pull(0, leaf.p2(100.0, 300.0), leaf.p2(100.0, 300.0))
+            r.keys("Large words")
+            let a = r.s.docs[0].sheets[0].marks[0].areas[0]
+            let was = r.s.docs[0].sheets[0].marks[0].size
+            // The lower right corner of the frame, which stands a little out from the words.
+            let c = leaf.p2(a.x + a.w + 6.0, a.y - 6.0)
+            assert !r.s.write_leave(r.s.docs[0].id, 0, c)
+            r.pull(0, c, leaf.p2(c.x + a.w, c.y - a.h))
+            assert r.s.mode is .Write && r.s.caret is .Some(_)
+            let m = r.s.docs[0].sheets[0].marks[0].clone()
+            assert (m.size - was * 2.0).abs() < 0.3
+            assert (m.areas[0].x - a.x).abs() < 0.01 && (m.areas[0].y + m.areas[0].h - a.y - a.h).abs() < 0.01
+            assert (m.areas[0].w - a.w * 2.0).abs() < 4.0
+            r.keys("!<esc>"); assert wrote(r, 0) == "[Large words!]"
+            // And once it is done: the upper left one, with the other in its place.
+            let b = r.s.docs[0].sheets[0].marks[0].areas[0]
+            let e = leaf.p2(b.x - 6.0, b.y + b.h + 6.0)
+            r.pull(0, e, leaf.p2(e.x + b.w * 0.5, e.y - b.h * 0.5))
+            let n = r.s.docs[0].sheets[0].marks[0].clone()
+            assert (n.size - m.size * 0.5).abs() < 0.3 && n.text == "Large words!"
+            assert (n.areas[0].x + n.areas[0].w - b.x - b.w).abs() < 2.5
+            r.keys("u"); assert r.s.docs[0].sheets[0].marks[0].size == m.size
+            r.keys("<esc><esc>:w<enter>")
+            assert (olds(path, 0)[0].size - m.size).abs() < 0.1
+            // Words that were in the file, only made larger: that is a change to keep.
+            r = at(path, "$dir/store")
+            let o = olds(path, 0)[0].place.mid()
+            r.s.poke(.Down, 0, o, 2, false, 6.0); r.s.poke(.Up, 0, o, 2, false, 6.0); r.s.measure()
+            let k = r.s.docs[0].sheets[0].marks[0].areas[0]
+            r.pull(0, leaf.p2(k.x + k.w + 6.0, k.y - 6.0), leaf.p2(k.x + k.w * 0.5, k.y + k.h * 0.5))
+            r.keys("<esc>"); assert r.s.docs[0].dirty
+            r.keys("<esc>:w<enter>")
+            assert olds(path, 0).len() == 1 && olds(path, 0)[0].size < m.size * 0.7
+        }?
+    }
+}
+
+test "the highlighter goes along words, and over a part of a page without any" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("s"); assert r.s.mode is .Edit && r.s.glowing()
+            let n = r.s.docs[0].leaf_at(0) ?? 0
+            let a = r.s.docs[0].leaves[n].text.boxes[0].mid()
+            let b = r.s.docs[0].leaves[n].text.boxes[5].mid()
+            r.pull(0, a, b)
+            assert r.s.docs[0].sheets[0].marks.len() == 1
+            assert r.s.docs[0].sheets[0].marks[0].sort is .Glow
+            assert r.s.docs[0].sheets[0].marks[0].quote == "Page 1"
+            // It stays in the hand, in another colour if one likes, and takes a word when pressed twice.
+            assert r.s.glowing() && r.s.sel is .None
+            r.keys("3")
+            r.s.poke(.Down, 0, r.s.docs[0].leaves[n].text.boxes[8].mid(), 2, false, 6.0); r.s.poke(.Up, 0, a, 2, false, 6.0)
+            assert r.s.docs[0].sheets[0].marks.len() == 2
+            assert r.s.docs[0].sheets[0].marks[1].tint == tensei.HUES[2] && r.s.docs[0].sheets[0].marks[0].tint == tensei.HUES[0]
+            // Where there is nothing to read, a part of the page.
+            r.pull(0, leaf.p2(100.0, 100.0), leaf.p2(300.0, 160.0))
+            assert r.s.docs[0].sheets[0].marks.len() == 3
+            assert (r.s.docs[0].sheets[0].marks[2].areas[0].w - 200.0).abs() < 0.01
+            r.keys("<esc><esc>:w<enter>")
+            assert olds(path, 0).len() == 3
+            for o in olds(path, 0) { assert o.sort == "Highlight" }
+            // One that is pressed is picked, and goes with d.
+            r.keys("s"); r.pull(0, a, a)
+            assert r.s.picked is .Some(_) && r.s.tool is .None
+            r.keys("d"); assert r.s.docs[0].sheets[0].marks.len() == 2
         }?
     }
 }

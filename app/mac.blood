@@ -76,8 +76,23 @@ pub fn Frame.show_buttons(mut f: Frame, on: bool) needs { leaf.Mac } {
     for i in 0..3u64 { let _ = leaf.Mac.one(leaf.Mac.one(f.window, leaf.Mac.name(c"standardWindowButton:"), i), leaf.Mac.name(c"setHidden:"), if on { 0 } else { 1 }) }
 }
 
-/// The fine cross for drawing round something, which the window kit doesn't have.
-pub fn cross_pointer() needs { leaf.Mac } { let _ = leaf.Mac.ask(leaf.Mac.ask(leaf.Mac.kind(c"NSCursor"), leaf.Mac.name(c"crosshairCursor")), leaf.Mac.name(c"set")) }
+/// Shapes of the pointer that the window kit doesn't have: the fine cross for drawing round something, the arrows for
+/// pulling at an edge or a corner, and the hand. The number of an edge is the Mac's: 1 is the top, 2 the left, 4 the foot
+/// and 8 the right, and a corner two of them.
+@derive(Copy, Eq)
+pub enum Shape { Kit, Cross, Edge(u64), Open, Grip }
+
+pub fn Shape.show(q: Shape) needs { leaf.Mac } {
+    let kind = leaf.Mac.kind(c"NSCursor")
+    let one = match q {
+        .Kit => return
+        .Cross => leaf.Mac.ask(kind, leaf.Mac.name(c"crosshairCursor"))
+        .Edge(n) => leaf.Mac.two(kind, leaf.Mac.name(c"frameResizeCursorFromPosition:inDirections:"), n, 3)
+        .Open => leaf.Mac.ask(kind, leaf.Mac.name(c"openHandCursor"))
+        .Grip => leaf.Mac.ask(kind, leaf.Mac.name(c"closedHandCursor"))
+    }
+    let _ = leaf.Mac.ask(one, leaf.Mac.name(c"set"))
+}
 
 /// Puts the pointer away until it moves again.
 pub fn hide_pointer() needs { leaf.Mac } { let _ = leaf.Mac.one(leaf.Mac.kind(c"NSCursor"), leaf.Mac.name(c"setHiddenUntilMouseMoves:"), 1) }

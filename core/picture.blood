@@ -10,7 +10,7 @@ pub fn picture_kinds() -> Vec<str> { let out: Vec<str> = []; for k in PICTURE_EN
 /// Files that came from outside: pictures go on the page, at `spot` of page `page` when they were dropped there, and the
 /// rest is opened.
 pub fn Session.receive(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.P2)>) needs { std.sys.Fs } {
-    s.write_done()
+    s.put_down()
     let pics: Vec<str> = []
     let rest: Vec<str> = []
     for p in paths { if is_picture(name_of(p)) { pics.push(p.clone()) } else { rest.push(p.clone()) } }
@@ -19,7 +19,7 @@ pub fn Session.receive(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.
 }
 
 pub fn Session.add_pictures(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.P2)>) {
-    s.write_done()
+    s.put_down()
     if s.over() { s.uncover() }
     if s.mode is .Grid { s.end_grid(true) }
     let there: Option<(u64, u64)> = if s.reading() && !s.present { s.here() } else { .None }
@@ -36,6 +36,7 @@ pub fn Session.add_pictures(mut s: Session, paths: Vec<str>, spot: Option<(u64, 
 /// It is ready: on the page it goes, no larger than half of it, with its middle where it was dropped.
 fn Session.put_picture(mut s: Session, doc: u64, page: u64, at: leaf.P2, nth: u64, to: str, w: f64, h: f64) {
     if s.doc_no(doc) is .None { return }
+    s.put_down()
     if s.over() { s.uncover() }
     if s.di() is .Some(o) { if s.docs[o].id != doc { s.show(doc) } }
     let .Some((_, d)) = s.here() else { return }
@@ -51,27 +52,25 @@ fn Session.put_picture(mut s: Session, doc: u64, page: u64, at: leaf.P2, nth: u6
     s.sel = .None
     s.tool = .None
     s.add_mark(p, leaf.Mark { sort: .Image, turn: g.turn, file: to.clone(), areas: [g.real_area(leaf.area(x, y, w * k, h * k))] })
-    s.say("Move it with h j k l or the pointer. + and -, or a corner, for its size")
+    s.say("Pull a corner to size it, and press c to crop it")
 }
 
-/// The corner of the picked picture that is under the pointer: the one across from it, which stays where it is.
-fn Session.corner_at(s: Session, p: u64, at: leaf.P2, far: f64) -> Option<leaf.P2> {
+/// How far from words their frame stands, in points of the window.
+pub const RIM: f64 = 6.0
+/// The corner of the picked picture or words that is under the pointer: the one across from it, which stays where it is.
+/// `far` is as much of the page as `RIM` is of the window.
+pub fn Session.corner_at(s: Session, p: u64, at: leaf.P2, far: f64) -> Option<leaf.P2> {
     let .Some((d, q, i)) = s.picked_there() else { return .None }
     if q != p { return .None }
     let m = s.docs[d].sheets[p].marks[i].clone()
-    if m.file.is_empty() || m.areas.len() == 0 { return .None }
+    let words = m.sort is .Text && !m.text.is_empty()
+    if m.file.is_empty() && !words || m.areas.len() == 0 { return .None }
     let a = m.areas[0]
+    let b = if words { a.grow(far) } else { a }
     // On a small one the middle still moves it.
-    let near = std.f64.min(far * 2.0, std.f64.min(a.w, a.h) * 0.4)
-    for (x, y, x2, y2) in [(a.x, a.y, a.x + a.w, a.y + a.h), (a.x + a.w, a.y, a.x, a.y + a.h), (a.x, a.y + a.h, a.x + a.w, a.y), (a.x + a.w, a.y + a.h, a.x, a.y)] { if at.gap(leaf.p2(x, y)) <= near { return .Some(leaf.p2(x2, y2)) } }
+    let near = if words { far * 1.7 } else { std.f64.min(far * 2.0, std.f64.min(a.w, a.h) * 0.4) }
+    for (x, y, x2, y2) in [(b.x, b.y, a.x + a.w, a.y + a.h), (b.x + b.w, b.y, a.x, a.y + a.h), (b.x, b.y + b.h, a.x + a.w, a.y), (b.x + b.w, b.y + b.h, a.x, a.y)] { if at.gap(leaf.p2(x, y)) <= near { return .Some(leaf.p2(x2, y2)) } }
     .None
-}
-
-/// As large as reaches from `from` to the pointer, in the shape it has.
-fn stretched(a: leaf.Area, from: leaf.P2, to: leaf.P2) -> leaf.Area {
-    let k = std.f64.max(std.f64.max((to.x - from.x).abs() / a.w, (to.y - from.y).abs() / a.h), 10.0 / std.f64.max(a.w, a.h))
-    let (w, h) = (a.w * k, a.h * k)
-    leaf.area(if to.x < from.x { from.x - w } else { from.x }, if to.y < from.y { from.y - h } else { from.y }, w, h)
 }
 
 /// Copies nobody has needed for a month go.
