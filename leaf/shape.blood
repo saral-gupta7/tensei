@@ -194,7 +194,7 @@ pub struct Facts {
 pub struct Link { pub at: Area, pub url: str = "", pub page: u64 = 0, pub y: f64 = -1.0 }
 
 /// A mark that the file has already.
-pub struct Old { pub at: u64, pub sort: str, pub place: Area, pub text: str = "", pub tint: u32 = 0 }
+pub struct Old { pub at: u64, pub sort: str, pub place: Area, pub text: str = "", pub tint: u32 = 0, pub size: f64 = 0.0, pub ink: u32 = 0 }
 
 /// A field of a form. `kind`: 0 is written in, 1 is ticked, 2 is chosen from a list.
 pub struct Field { pub at: u64, pub place: Area, pub name: str = "", pub kind: u64 = 0, pub text: str = "", pub ways: Vec<str> = [] }

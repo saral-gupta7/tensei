@@ -26,7 +26,8 @@ pub fn is_newer(a: str, than: str) -> bool {
 }
 
 /// GitHub sends whoever asks for the newest file on to that of its version, which is as far as this goes: nothing is
-/// fetched, and nothing said about this Mac. The page of the latest release would do, but lags behind by minutes.
+/// fetched, and nothing said about this Mac. It may take GitHub some minutes to hear of a new one
+/// itself, but what is told is always what is then downloaded.
 fn newest_version() -> str needs { std.sys.Process } {
     let c = std.sys.command("/usr/bin/curl")
     for a in ["-q", "-s", "-m", "15", "-A", "tensei", "-o", "/dev/null", "-w", "%{redirect_url}", NEWEST] { std.sys.arg(mut c, a) }
@@ -34,19 +35,20 @@ fn newest_version() -> str needs { std.sys.Process } {
     try { version_in(std.sys.Process.run(c)?.stdout) } catch { _ => "" }
 }
 
-/// `asked`: somebody waits for the answer. Otherwise only good news is told.
+/// `asked`: somebody waits for the answer. Otherwise only good news is told. Once a newer one is known, asking gets it.
 pub fn Session.check_update(mut s: Session, asked: bool) {
-    if asked { s.doing = "Asking GitHub for the newest version…" }
-    s.queue.push(.Newest { asked })
     s.rev += 1
+    if s.news is .Out(_) && asked { s.asks.push(.Open(NEWEST)); s.news = .None; s.say("Your browser has it now. Drag the new Tensei into Applications"); return }
+    if asked { s.news = .Asking; s.news_till = 0 }
+    s.queue.push(.Newest { asked })
 }
 
 fn Session.take_newest(mut s: Session, version: str, asked: bool) {
-    if asked { s.doing = "" }
-    if version.is_empty() { if asked { s.warn("GitHub couldn’t be reached. Try again later") }; return }
-    if !is_newer(version, s.version) { if asked { s.say("Tensei ${s.version} is the newest") }; return }
-    if s.mode is .Settings { s.uncover() }
-    if !asked || s.over() { s.say("Tensei $version is out. :update gets it"); return }
-    s.doubt = .Newer(version.clone())
-    s.cover(.Sure)
+    s.rev += 1
+    let newer = !version.is_empty() && is_newer(version, s.version)
+    if newer { s.news = .Out(version.clone()); s.news_till = 0; return }
+    if !asked { return }
+    s.news = if version.is_empty() { .Lost } else { .Newest }
+    s.news_till = s.now + 5_000_000_000
 }
+pub fn Session.hush(mut s: Session) { s.news = .None; s.news_till = 0; s.rev += 1 }

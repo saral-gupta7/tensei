@@ -138,6 +138,7 @@ pub fn Desk.text(mut d: Desk, f: File, page: u64) -> Text needs { Mac } {
             }
             "Widget" => if field(a, i, place) is .Some(q) { out.fields.push(q) }
             "Popup" => ()
+            "FreeText" => { let (size, ink) = hand_of(p, i); out.olds.push(Old { at: i, sort, place, text: ours(Mac.ask(a, Mac.name(c"contents"))).trim(), tint: ink, ink, size }) }
             _ => out.olds.push(Old { at: i, sort, place, text: ours(Mac.ask(a, Mac.name(c"contents"))).trim(), tint: tint_of(Mac.ask(a, Mac.name(c"color"))) })
         }
     }
@@ -174,6 +175,36 @@ fn boxes_of(p: u64, units: [u16]) -> Vec<Area> needs { Mac } {
     }
     out
 }
+
+/// How large the letters of note `i` are, and their colour. The Mac writes that in a way it doesn't read again itself, so
+/// it is looked up in the file: “/Helvetica 13 Tf 0.1 0.1 0.1 rg”, often with #20 for every space.
+fn hand_of(p: u64, i: u64) -> (f64, u32) needs { Mac } {
+    let into: [u64; 1] = [0]
+    if Mac.list_in(Mac.dict_of(Mac.ask(p, Mac.name(c"pageRef"))), c"Annots", mut into) == 0 { return (0.0, 0) }
+    if Mac.dict_at(into[0], i, mut into) == 0 { return (0.0, 0) }
+    let note = into[0]
+    let how = ""
+    if Mac.name_in(note, c"DA", mut into) != 0 { how = ours(Mac.one(Mac.kind(c"NSString"), Mac.name(c"stringWithUTF8String:"), into[0])) }
+    else if Mac.said_in(note, c"DA", mut into) != 0 { let s = Mac.said_as(into[0]); how = ours(s); if s != 0 { Mac.drop(s) } }
+    let w: Vec<str> = []
+    for q in how.replace("#20", " ").replace("\n", " ").split(" ") { if !q.is_empty() { w.push(q.clone()) } }
+    let size = 0.0f64
+    let ink: u32 = 0
+    for k in 0..w.len() {
+        let n = before_word(w, k)
+        if w[k] == "Tf" { size = n[2] }
+        if w[k] == "rg" { ink = (eighth(n[0]) << 16) | (eighth(n[1]) << 8) | eighth(n[2]) }
+        if w[k] == "g" { ink = eighth(n[2]) * 0x010101 }
+    }
+    (size, ink)
+}
+/// The three numbers before word `k`.
+fn before_word(w: Vec<str>, k: u64) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for j in 0..3u64 { if k + j >= 3 { out[j] = std.num.parse_f64(w[k + j - 3]) ?? 0.0 } }
+    out
+}
+fn eighth(v: f64) -> u32 { (std.f64.min(std.f64.max(v, 0.0), 1.0) * 255.0 + 0.5).to_u32() }
 
 /// A colour of theirs as one number.
 fn tint_of(c: u64) -> u32 needs { Mac } {

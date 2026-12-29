@@ -31,7 +31,7 @@ fn word_of(k: Key) -> str {
 }
 
 /// Whether what is typed goes into a line.
-pub fn Session.typing(s: Session) -> bool { s.mode is .Menu | .Search | .Rename | .Password | .Note | .Home || s.mode is .Export && s.naming || s.mode is .Studio && s.studio.writing || s.mode is .Hints }
+pub fn Session.typing(s: Session) -> bool { s.mode is .Menu | .Search | .Rename | .Password | .Note | .Write | .Home || s.mode is .Export && s.naming || s.mode is .Studio && s.studio.writing || s.mode is .Hints }
 
 /// A key was pressed. The user's own keys and macros are dealt with here; then it goes to where it belongs.
 pub fn Session.press(mut s: Session, k: Key) needs { std.sys.Fs } {
@@ -55,8 +55,10 @@ fn Session.times(mut s: Session) -> u64 { let n = std.num.parse_u64(s.count) ?? 
 
 fn Session.key(mut s: Session, k: Key) needs { std.sys.Fs } {
     if !s.meaning.is_empty() { s.meaning = ""; s.rev += 1; if k.ch == ESC || k.ch == ENTER || k.ch == 'q' { return } }
+    if k.ch == ESC && s.news is .Out(_) && (s.mode is .Read || s.mode is .Home && s.line.text.is_empty()) { s.hush(); return }
     match s.mode {
         .Welcome => s.welcome_key(k)
+        .Write => s.write_key(k)
         .Home => s.home_key(k)
         .Menu => s.menu_key(k)
         .Search => s.search_key(k)
@@ -65,7 +67,7 @@ fn Session.key(mut s: Session, k: Key) needs { std.sys.Fs } {
         .Sure => match k.ch { ENTER => if s.doubt is .Close(_) | .Quit { s.answer_save() } else { s.answer(true) }, 'y' => s.answer(true), 'd' => if s.doubt is .Close(_) | .Quit { s.answer(true) }, ESC | 'n' | 'q' => s.answer(false), 's' => s.answer_save(), _ => () }
         .Settings => s.settings_key(k)
         .Export => s.export_key(k)
-        .Note => match k.ch { ESC => s.note_done(false), ENTER => if k.shift { s.line.put("\n"); s.rev += 1 } else { let f = s.note_for; s.note_done(true); let _ = f }, TAB | BACK_TAB => if s.note_for is .Field(_, _) { s.note_done(true); s.next_field(if k.ch == TAB { 1 } else { 0 - 1 }) }, _ => if s.line.key(k) { s.rev += 1 } }
+        .Note => match k.ch { ESC => s.note_done(false), ENTER => if k.shift { s.line.put("\n"); s.rev += 1 } else { let f = s.note_for; s.note_done(true); let _ = f }, _ => if s.line.key(k) { s.rev += 1 } }
         .Password => match k.ch {
             ESC => { s.mode = .Read; let _ = s.line; if s.di() is .Some(d) { let id = s.docs[d].id; s.docs[d].dirty = false; s.drop_doc(id) } }
             ENTER => if s.di() is .Some(d) { s.docs[d].pass = s.line.text.clone(); s.docs[d].files[0].pass = s.line.text.clone(); s.queue.push(.Facts { doc: s.docs[d].id, nth: 0, file: s.docs[d].files[0].clone() }); s.line = Line {} }
@@ -219,6 +221,7 @@ fn Session.two_keys(mut s: Session, w: str, k: Key) needs { std.sys.Fs } {
             'i' => s.run("tint")
             'n' => s.toggle_side(.Notes)
             'x' => s.begin_export()
+            'u' => s.run("update")
             'o' => s.run("ocr")
             'a' => { s.auto = 42.0; s.say("Scrolling by itself. j and k change how fast, Esc stops it") }
             'r' => s.run("reveal")

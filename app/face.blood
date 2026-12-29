@@ -51,7 +51,7 @@ pub struct Piece {
 
 /// Something that can be pressed.
 @derive(Copy, Eq)
-pub enum Hit { Go(u64), Tool(u64), Key(u32), Row(u64), Tile(u64), Lay(u64), Set(u64), Less(u64), More(u64), Size(u64), Dress(u64), Side(u64), Sheet(u64), Hue(u64), Sign(u64), Last, Pad, Canvas, Yes, No, Save, Card, Outside, Pick, Edge }
+pub enum Hit { Go(u64), Tool(u64), Key(u32), Row(u64), Tile(u64), Lay(u64), Set(u64), Less(u64), More(u64), Size(u64), Dress(u64), Side(u64), Sheet(u64), Hue(u64), Sign(u64), Last, Pad, Canvas, Yes, No, Save, Card, Outside, Pick, Edge, Newer, Hush }
 @derive(Copy)
 pub struct Zone { pub at: tensei.Box4, pub hit: Hit, pub layer: u64 }
 
@@ -176,6 +176,10 @@ pub struct Face {
     heard: str = ""
     heard_bad: bool = false
     heard_by: f64 = 0.0
+    /// The same for what is told in the corner.
+    pub told: tensei.News = .None
+    pub told_at: u64 = 0
+    pub told_by: f64 = 0.0
     heard_at: u64 = 0
     /// How large pages were a moment ago, and since when they are as large as now.
     zoom_was: f64 = 0.0
@@ -284,6 +288,7 @@ pub fn Face.lay(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac 
     }
     if !f.s.meaning.is_empty() { f.means(mut sh) }
     f.notice(mut sh)
+    f.news(mut sh)
 }
 
 fn Face.ground(mut f: Face) {
@@ -509,6 +514,7 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
         if mine { if f.s.field_at is .Some((q, k)) { if q == i { for w in f.s.docs[d].leaves[l].text.fields { if w.at == k { let r = f.s.views[n].room_of(f.s.docs[d], i, w.place); f.fill(box(at.x + r.x - 2.0, at.y + r.y - 2.0, r.w + 4.0, r.h + 4.0), Fill { alpha: 0.0, corner: 4.0, edge: .Some(th.accent), edge_w: 2.0 }) } } } } }
     }
     if !mine { return }
+    if f.s.mode is .Write { if f.s.note_for is .Field(q, k) { if q == i { f.write_field(sh, n, d, i, k, at) }; return } }
     if f.s.base() is .Edit { if f.s.picked is .Some((q, k)) { if q == i && k < f.s.docs[d].sheets[i].marks.len() {
         let r = f.s.views[n].room_of(f.s.docs[d], i, f.s.docs[d].sheets[i].marks[k].bounds())
         if !f.s.docs[d].sheets[i].marks[k].file.is_empty() {
@@ -516,6 +522,19 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
             let b = box(at.x + r.x, at.y + r.y, r.w, r.h)
             f.fill(b.grow(1.0), Fill { alpha: 0.0, corner: 1.0, edge: .Some(th.accent), edge_w: 1.5 })
             for (x, y) in [(b.x, b.y), (b.x + b.w, b.y), (b.x, b.y + b.h), (b.x + b.w, b.y + b.h)] { f.fill(box(x - 5.0, y - 5.0, 10.0, 10.0), Fill { tint: 0xffffff, corner: 5.0, edge: .Some(th.accent), edge_w: 1.5, lift: 0.1 }) }
+            return
+        }
+        if f.s.mode is .Write {
+            // Only what is needed to see where the words go: a thin frame, what is chosen, and the caret.
+            let z = f.s.views[n].zoom
+            f.fill(box(at.x + r.x - 6.0, at.y + r.y - 5.0, std.f64.max(r.w, f.s.docs[d].sheets[i].marks[k].size * z * 3.0) + 12.0, r.h + 10.0), Fill { alpha: 0.0, corner: 5.0, edge: .Some(th.accent), edge_w: 1.0, edge_alpha: 0.4 })
+            for a in f.s.lit.clone() { let q = f.s.views[n].room_of(f.s.docs[d], i, a); f.fill(box(at.x + q.x, at.y + q.y, q.w, q.h), Fill { tint: th.accent, alpha: 0.26, corner: 1.5 }) }
+            if f.s.caret is .Some(c) {
+                let q = f.s.views[n].room_of(f.s.docs[d], i, c)
+                // On a page that lies on its side the caret does too.
+                let b = if q.w > q.h { box(at.x + q.x, at.y + q.y - 0.9, q.w, 1.8) } else { box(at.x + q.x - 0.9, at.y + q.y, 1.8, q.h) }
+                f.fill(b, Fill { tint: th.accent, corner: 0.9 })
+            }
             return
         }
         f.fill(box(at.x + r.x - 6.0, at.y + r.y - 6.0, r.w + 12.0, r.h + 12.0), Fill { tint: th.accent, alpha: 0.05, corner: 6.0, edge: .Some(th.accent), edge_w: 1.25, edge_alpha: 0.8 })
@@ -552,6 +571,42 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
             let _ = f.words(sh, r.x + 7.0, y + 10.0, w, t, 11.0, MEDIUM, 0xffffff)
         }
     } } }
+}
+
+/// A field of a form while it is written in: its own letters, where they will be.
+fn Face.write_field(mut f: Face, sh: ui.Window, n: u64, d: u64, i: u64, k: u64, at: tensei.Box4) needs { ui.WindowHost } {
+    let th = f.th()
+    let .Some(l) = f.s.docs[d].leaf_at(i) else { return }
+    for w in f.s.docs[d].leaves[l].text.fields.clone() {
+        if w.at != k { continue }
+        let q = f.s.views[n].room_of(f.s.docs[d], i, w.place)
+        let r = box(at.x + q.x, at.y + q.y, q.w, q.h)
+        let paper = if f.s.set.tint { f.look().paper } else { 0xffffff }
+        let ink = if f.s.set.tint { f.look().ink } else { 0x111111 }
+        let was = f.clip
+        f.clip = .Some(r.grow(2.0).meet(at))
+        f.fill(r.grow(1.0), Fill { tint: paper, corner: 3.0, edge: .Some(th.accent), edge_w: 1.5 })
+        let z = f.s.views[n].zoom
+        let size = tensei.clampf(r.h * 0.6, 5.0, 12.0 * z)
+        let row = size * 1.3
+        let text = f.s.line.text.clone()
+        let room = r.w - 8.0
+        let many = r.h > row * 2.2
+        let lines: Vec<str> = if many { wrapped(sh, text, room, size, SANS, 400) } else { [text.clone()] }
+        let before = text[..std.num.min(f.s.line.at, text.len())].clone()
+        let head: Vec<str> = if many { wrapped(sh, before, room, size, SANS, 400) } else { [before.clone()] }
+        let on = std.num.max(head.len(), 1) - 1
+        let x = if head.len() > 0 { wide(sh, head[on], size, SANS) } else { 0.0 }
+        // What is longer than the field moves along under it.
+        let off = if many { 0.0 } else { std.f64.max(x - room + 2.0, 0.0) }
+        let top = if many { r.y + 3.0 + row * 0.5 } else { r.y + r.h * 0.5 }
+        let down = if many { std.f64.max((on + 1).to_f64() * row + 6.0 - r.h, 0.0) } else { 0.0 }
+        let (lo, hi) = f.s.line.chosen()
+        if !many && lo < hi { let a = wide(sh, text[..lo].clone(), size, SANS); let b = wide(sh, text[..hi].clone(), size, SANS); f.fill(box(r.x + 4.0 + a - off, top - row * 0.5, b - a, row), Fill { tint: th.accent, alpha: 0.26, corner: 1.5 }) }
+        for j in 0..lines.len() { let _ = f.words(sh, r.x + 4.0 - off, top + j.to_f64() * row - down, 9000.0, lines[j], size, SANS, ink) }
+        f.fill(box(r.x + 4.0 + x - off - 0.4, top + on.to_f64() * row - down - row * 0.46, 1.8, row * 0.92), Fill { tint: th.accent, corner: 0.9 })
+        f.clip = was
+    }
 }
 
 // ---------------------------------------------------------------- the bars

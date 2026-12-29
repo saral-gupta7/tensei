@@ -75,6 +75,13 @@ pub shareable extern service Mac {
     fn path_from(p: u64, m: u64, x: f64, y: f64) = "CGPathMoveToPoint";
     fn path_to(p: u64, m: u64, x: f64, y: f64) = "CGPathAddLineToPoint";
 
+    fn dict_of(page: u64) -> u64 = "CGPDFPageGetDictionary";
+    fn list_in(d: u64, key: std.ffi.CStr, @ptr mut into: [u64]) -> u8 = "CGPDFDictionaryGetArray";
+    fn dict_at(l: u64, i: u64, @ptr mut into: [u64]) -> u8 = "CGPDFArrayGetDictionary";
+    fn name_in(d: u64, key: std.ffi.CStr, @ptr mut into: [u64]) -> u8 = "CGPDFDictionaryGetName";
+    fn said_in(d: u64, key: std.ffi.CStr, @ptr mut into: [u64]) -> u8 = "CGPDFDictionaryGetString";
+    fn said_as(s: u64) -> u64 = "CGPDFStringCopyTextString";
+
     fn into(data: u64) -> u64 = "CGDataConsumerCreateWithCFData";
     fn book(to: u64, @ptr area: [f64], how: u64) -> u64 = "CGPDFContextCreate";
     fn begin(ctx: u64, @ptr area: [f64]) = "CGContextBeginPage";

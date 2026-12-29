@@ -523,22 +523,116 @@ test "a newer Tensei is told of, and nothing else" {
         assert !s.set.updates
         s.version = "0.1.1"
         s.arrive(.Newest { version: "0.1.1", asked: true })
-        assert !(s.mode is .Sure) && !s.bad && s.note.contains("newest")
+        assert s.news is .Newest
         s.arrive(.Newest { version: "", asked: true })
-        assert s.bad
-        // By itself it says nothing of a Mac that is offline, and never opens a card.
-        s.note = ""
+        assert s.news is .Lost && s.news_till > 0
+        // By itself it says nothing of a Mac that is offline.
+        s.hush()
         s.arrive(.Newest { version: "", asked: false })
-        assert s.note.is_empty()
-        s.arrive(.Newest { version: "0.1.2", asked: false })
-        assert !(s.mode is .Sure) && s.note.contains("0.1.2")
-        s.arrive(.Newest { version: "0.1.2", asked: true })
-        assert s.mode is .Sure
+        assert s.news is .None
+        // It is told in the corner, over nothing: what one was at goes on.
+        for asked in [false, true] {
+            let was = s.mode
+            s.arrive(.Newest { version: "0.1.2", asked })
+            assert s.news is .Out(_) && s.mode == was && !s.over() && s.news_till == 0
+        }
         for k in tensei.keys_of("<esc>") { s.press(k) }
-        assert s.asks.len() == 0
-        s.arrive(.Newest { version: "0.1.2", asked: true })
-        for k in tensei.keys_of("<enter>") { s.press(k) }
-        assert s.asks.len() == 1
+        assert s.news is .None && s.asks.len() == 0
+        s.arrive(.Newest { version: "0.1.2", asked: false })
+        s.run("update")
+        assert s.asks.len() == 1 && s.news is .None
         assert s.asks[0] is .Open(_)
+    }
+}
+
+/// The words of the marks on a page, and what has been written so far.
+priv fn wrote(r: Run, p: u64) -> str { let out = ""; for m in r.s.docs[0].sheets[p].marks { if m.sort is .Text { out = "$out[${m.text}]" } }; out }
+
+test "words are written on the page itself, and again once they are in the file" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("ei")
+            r.s.poke(.Down, 0, leaf.p2(100.0, 300.0), 1, false, 6.0); r.s.poke(.Up, 0, leaf.p2(100.0, 300.0), 1, false, 6.0); r.s.measure(); r.rest()
+            assert r.s.mode is .Write && !r.s.over()
+            assert r.s.caret is .Some(_)
+            // Every letter is on the page at once, keys that would do something else among them.
+            r.keys("Hiq")
+            assert wrote(r, 0) == "[Hiq]"
+            let x = (r.s.caret ?? leaf.Area {}).x
+            r.keys("i"); assert (r.s.caret ?? leaf.Area {}).x > x
+            // A second line, and back into the first with the arrows.
+            r.keys("<enter>two")
+            assert wrote(r, 0) == "[Hiqi\ntwo]"
+            r.s.press(tensei.key(tensei.UP)); r.s.measure(); r.keys("!")
+            assert wrote(r, 0).contains("!") && wrote(r, 0).ends_with("\ntwo]")
+            r.s.press(tensei.key(tensei.RUBOUT)); r.s.measure()
+            // With the pointer before the first letter, then the whole of it chosen and written over.
+            let a = r.s.docs[0].sheets[0].marks[0].areas[0]
+            let top = leaf.p2(a.x + 0.5, a.y + a.h - 4.0)
+            assert !r.s.write_leave(r.s.docs[0].id, 0, top)
+            r.s.poke(.Down, 0, top, 1, false, 6.0); r.s.poke(.Up, 0, top, 1, false, 6.0); r.s.measure(); r.keys("A")
+            assert wrote(r, 0) == "[AHiqi\ntwo]"
+            r.s.write_all(); r.s.measure(); assert r.s.lit.len() == 2
+            r.keys("New words")
+            assert wrote(r, 0) == "[New words]"
+            // One word back, then done with a press elsewhere, which does nothing else.
+            assert r.s.write_back(); assert wrote(r, 0) != "[New words]"; r.keys("x")
+            r.s.write_all(); r.keys("New words")
+            assert r.s.write_leave(r.s.docs[0].id, 0, leaf.p2(400.0, 100.0))
+            assert r.s.mode is .Edit && r.s.docs[0].sheets[0].marks.len() == 1
+            // All of it is one step.
+            r.keys("u"); assert r.s.docs[0].sheets[0].marks.len() == 0
+            r.keys("<c-r>"); assert wrote(r, 0) == "[New words]"
+            // Nothing written is nothing done.
+            r.keys(":w<enter>")
+            assert olds(path, 0).len() == 1
+            r.keys("ei<enter>"); assert r.s.mode is .Write
+            r.keys("<esc>"); assert !r.s.docs[0].dirty && r.s.docs[0].sheets[0].marks.len() == 1
+            // Opened again it is part of the file, and is written in all the same.
+            r = at(path, "$dir/store")
+            assert r.s.docs[0].sheets[0].marks.len() == 0
+            let o = olds(path, 0)[0].place.mid()
+            r.s.poke(.Down, 0, o, 2, false, 6.0); r.s.poke(.Up, 0, o, 2, false, 6.0); r.s.measure()
+            assert r.s.mode is .Write
+            r.keys("<esc>"); assert !r.s.docs[0].dirty
+            r.s.poke(.Down, 0, o, 2, false, 6.0); r.s.poke(.Up, 0, o, 2, false, 6.0); r.s.measure()
+            let size = r.s.docs[0].sheets[0].marks[0].size
+            assert (size - 13.0).abs() < 0.1
+            r.s.press(tensei.key(tensei.END)); r.keys(" more<esc><esc>:w<enter>")
+            assert olds(path, 0).len() == 1
+            assert olds(path, 0)[0].text == "New words more"
+            // And pulled elsewhere, or rubbed out.
+            r = at(path, "$dir/store")
+            r.keys("e")
+            let p = olds(path, 0)[0].place.mid()
+            r.s.poke(.Down, 0, p, 1, false, 6.0); r.s.poke(.Move, 0, leaf.p2(p.x + 50.0, p.y), 1, false, 6.0); r.s.poke(.Up, 0, leaf.p2(p.x + 50.0, p.y), 1, false, 6.0)
+            r.keys("<esc><esc>:w<enter>")
+            assert olds(path, 0).len() == 1 && (olds(path, 0)[0].place.mid().x - p.x - 50.0).abs() < 1.0
+            let q = olds(path, 0)[0].place.mid()
+            r = at(path, "$dir/store")
+            r.s.poke(.Down, 0, q, 2, false, 6.0); r.s.measure(); assert r.s.mode is .Write; r.s.write_all(); r.s.press(tensei.key(tensei.RUBOUT)); assert wrote(r, 0) == "[]"; r.keys("<esc>"); assert "${r.s.docs[0].sheets[0].gone.len()} ${r.s.docs[0].sheets[0].marks.len()} ${r.s.docs[0].dirty}" == "1 0 true"; r.keys("<esc>:w<enter>")
+            assert olds(path, 0).len() == 0
+        }?
+    }
+}
+
+test "a line that would leave the page goes on below" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("ei")
+            r.s.poke(.Down, 0, leaf.p2(400.0, 300.0), 1, false, 6.0); r.s.measure()
+            let t = "There are far more words here than there is room for beside each other"
+            r.keys(t)
+            let m = r.s.docs[0].sheets[0].marks[0].clone()
+            assert m.text.contains("\n") && m.text.replace("\n", " ") == t
+            assert m.areas[0].x + m.areas[0].w <= 612.0
+            assert r.s.line.at == t.len()
+        }?
     }
 }

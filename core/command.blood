@@ -310,7 +310,6 @@ pub fn Session.answer(mut s: Session, yes: bool) needs { std.sys.Fs } {
         .Close(id) => { if s.doc_no(id) is .Some(d) { s.docs[d].dirty = false }; s.drop_doc(id) }
         .Quit => s.leave(true)
         .Pages(_) => ()
-        .Newer(_) => { s.asks.push(.Open(NEWEST)); s.say("Your browser has it now. Drag the new Tensei into Applications") }
         .Restore(from, to) => {
             let b = (try std.sys.Fs.read(from)).ok()
             let ok = if b is .Some(w) { (try std.sys.Fs.write_atomic(to, w)).ok() is .Some(_) } else { false }

@@ -65,14 +65,14 @@ pub const ACTIONS: [Action; 64] = [
     Action { name: "Read the file again", does: "reload" }
     Action { name: "Sort the library", keys: "O", does: "sort", page: false }
     Action { name: "The command tensei, for the terminal", does: "command", page: false }
-    Action { name: "Check for updates", does: "update", page: false }
+    Action { name: "Check for updates", keys: "gu", does: "update", page: false }
     Action { name: "Every key", keys: "?", does: "help", page: false }
     Action { name: "Quit", keys: "⌘Q", does: "qa", page: false }
 ]
 
 /// `keys` are apart by two spaces. One without keys is a heading.
 pub struct Cap { pub keys: str = "", pub does: str }
-pub const HELP: [Cap; 112] = [
+pub const HELP: [Cap; 114] = [
     Cap { does: "Reading" }
     Cap { keys: "j  k", does: "Scroll" }
     Cap { keys: "Space", does: "A screen on, back with ⇧" }
@@ -121,6 +121,8 @@ pub const HELP: [Cap; 112] = [
     Cap { keys: "X", does: "Cover for good" }
     Cap { keys: "Tab", does: "The next thing drawn" }
     Cap { keys: "h  j  k  l", does: "Move it, further with ⇧" }
+    Cap { keys: "Enter  Esc", does: "In text: a new line, done" }
+    Cap { keys: "Twice", does: "Press text to write in it again" }
     Cap { keys: "+  -", does: "Larger, smaller" }
     Cap { keys: "Corner", does: "Pull one to size a picture" }
     Cap { keys: "[  ]", does: "Thinner, thicker" }

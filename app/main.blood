@@ -206,7 +206,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-pub const VERSION: str = "0.1.3"
+pub const VERSION: str = "0.1.4"
 
 priv const USAGE: str = "Tensei, for reading PDFs and writing on them
 
@@ -519,6 +519,7 @@ fn live(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>, jobs: std.sync.Cha
         // Good news goes away by itself.
         if a.f.s.note != said { said = a.f.s.note.clone(); said_at = now }
         else if !said.is_empty() && now > said_at + (if a.f.s.bad { 9_000_000_000 } else { 3_500_000_000 }) { a.f.s.note = ""; a.f.s.rev += 1 }
+        if a.f.s.news_till > 0 && now > a.f.s.news_till { a.f.s.hush() }
         if a.f.s.set.theme != themed {
             // Telling the system takes a while, so only when it would look different to it.
             if tensei.THEMES[themed].light != tensei.THEMES[a.f.s.set.theme].light { let _ = sh.set_theme(if tensei.THEMES[a.f.s.set.theme].light { .Light } else { .Dark }) }
@@ -643,6 +644,7 @@ fn App.points(a: App) -> (ui.PointerCursor, bool) {
     let .Some(v) = a.view_at(a.f.x, a.f.y) else { return (.Default, false) }
     let base = a.f.s.base()
     if base is .Snip { return (.Default, true) }
+    if a.f.s.mode is .Write { if a.f.s.picked is .Some((q, i)) { if a.f.s.doc_no(a.f.s.views[v].doc) is .Some(d) { let (p, at) = a.page_at(v, d, a.f.x, a.f.y); if p == q && i < a.f.s.docs[d].sheets[p].marks.len() { if a.f.s.docs[d].sheets[p].marks[i].bounds().grow(5.0).holds(at) { return (.Text, false) } } } }; return (.Default, false) }
     if base is .Edit { return (.Default, a.f.s.tool is .Some(_)) }
     if a.f.s.present { return (.Default, false) }
     if a.f.s.grab is .Words(_) { return (.Text, false) }
@@ -689,7 +691,7 @@ fn App.write(mut a: App, t: str) needs { std.sys.Fs } {
     let i: u64 = 0
     while i < t.len() {
         let c = std.text.scalar_at(t, i)
-        if c >= 32 { a.f.s.press(tensei.key(c)); a.f.fit() }
+        if c >= 32 { a.f.s.press(tensei.key(c)); a.f.fit() } else if c == 10 && a.f.s.mode is .Write | .Note { a.f.s.press(tensei.Key { ch: tensei.ENTER, shift: true }); a.f.fit() }
         i += std.num.max(std.text.scalar_len(t.byte(i)), 1)
     }
 }
@@ -698,6 +700,19 @@ fn App.key(mut a: App, c: u32) needs { std.sys.Fs } { a.f.s.press(tensei.key(c))
 /// What goes with ⌘. These are the Mac's own habits, beside the keys.
 fn App.chord(mut a: App, ch: u32, shift: bool, ctrl: bool) needs { std.sys.Fs } {
     if a.f.s.mode is .Welcome && ch != 'w' && ch != 'q' { return }
+    if a.f.s.mode is .Write {
+        // What every place to write in on a Mac knows. The rest is done once the words are.
+        match ch {
+            'a' => { a.f.s.write_all(); return }
+            'c' | 'x' => { a.f.s.write_copy(ch == 'x'); return }
+            'z' => if !shift && a.f.s.write_back() { return }
+            '=' | '+' => { a.f.s.zoom(1.15); return }
+            '-' => { a.f.s.zoom(1.0 / 1.15); return }
+            'v' | '.' => ()
+            _ => ()
+        }
+        if ch != 'v' && ch != '.' { a.f.s.write_done() }
+    }
     let typing = a.f.s.typing() && !(a.f.s.mode is .Home && a.f.s.line.text.is_empty()) && !(a.f.s.mode is .Hints)
     match ch {
         'v' => { a.f.s.asks.push(.Paste); return }
@@ -813,6 +828,7 @@ fn App.point(mut a: App, how: tensei.Poke, x: f64, y: f64, clicks: u32, add: boo
     if a.f.s.present && how is .Down { a.key(if x < a.f.w * 0.3 { 'h' } else { 'l' }); return }
     if how is .Down {
         let .Some(v) = a.view_at(x, y) else { return }
+        if a.f.s.doc_no(a.f.s.views[v].doc) is .Some(d) { let (p, at) = a.page_at(v, d, x, y); if a.f.s.write_leave(a.f.s.views[v].doc, p, at) { a.f.fit(); return } }
         a.f.s.focus_on(a.f.s.views[v].pane)
         if a.f.s.mode is .Side { a.f.s.mode = .Read; a.f.s.rev += 1 }
     }
@@ -829,8 +845,12 @@ fn App.on_pad(mut a: App, how: tensei.Poke) { let r = a.f.pad_at; let k = tensei
 fn App.on_canvas(mut a: App, how: tensei.Poke, clicks: u32) { let r = a.f.canvas; let k = std.f64.max(a.f.canvas_k, 0.0001); a.f.s.poke_studio(how, leaf.p2((a.f.x - r.x) / k, (r.y + r.h - a.f.y) / k), clicks) }
 
 fn App.press_on(mut a: App, h: Hit, clicks: u32, add: bool) needs { std.sys.Fs } {
+    // Colours are for the words that are being written; what else there is to press is done after them.
+    if !(h is .Hue(_) | .Card | .Edge | .Newer | .Hush) && !(h is .Go(i) && i >= 10) { a.f.s.write_done() }
     match h {
         .Card | .Edge => ()
+        .Newer => a.f.s.run("update")
+        .Hush => a.f.s.hush()
         .Pick => a.f.s.asks.push(.Pick(.Read))
         .Last => a.f.s.go_on()
         .Outside => a.key(tensei.ESC)
@@ -874,7 +894,7 @@ fn App.answer(mut a: App, sh: ui.Window) needs { std.sys.Host, std.tasks.Tasks, 
             .Paste => if a.f.s.typing() {
                 // A path may begin with what would begin a search.
                 if a.f.s.mode is .Home { a.f.s.seek = true }
-                if sh.clipboard_read() is .Some(t) { a.write(if a.f.s.mode is .Note { t } else { t.replace("\n", " ") }) }
+                if sh.clipboard_read() is .Some(t) { a.write(if a.f.s.mode is .Note || a.f.s.mode is .Write && a.f.s.note_for is .Words(_, _) { t.replace("\r", "") } else { t.replace("\n", " ") }) }
             } else {
                 let files: Vec<str> = try { ui.desktop.clipboard_read_files()? } catch { _ => [] }
                 if files.len() > 0 { a.f.s.receive(files, .None) } else { a.f.s.say("No files have been copied") }

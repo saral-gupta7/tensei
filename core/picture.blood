@@ -10,6 +10,7 @@ pub fn picture_kinds() -> Vec<str> { let out: Vec<str> = []; for k in PICTURE_EN
 /// Files that came from outside: pictures go on the page, at `spot` of page `page` when they were dropped there, and the
 /// rest is opened.
 pub fn Session.receive(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.P2)>) needs { std.sys.Fs } {
+    s.write_done()
     let pics: Vec<str> = []
     let rest: Vec<str> = []
     for p in paths { if is_picture(name_of(p)) { pics.push(p.clone()) } else { rest.push(p.clone()) } }
@@ -18,6 +19,7 @@ pub fn Session.receive(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.
 }
 
 pub fn Session.add_pictures(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.P2)>) {
+    s.write_done()
     if s.over() { s.uncover() }
     if s.mode is .Grid { s.end_grid(true) }
     let there: Option<(u64, u64)> = if s.reading() && !s.present { s.here() } else { .None }

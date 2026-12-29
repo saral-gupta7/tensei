@@ -1,0 +1,286 @@
+/// Writing on the page itself: the letters stand where they will stay, with a caret among them. The fields of a form are
+/// written in the same way.
+namespace tensei
+
+/// Where the caret is to go: a row of the words and how far along it, which only the Mac can tell the letter of.
+@derive(Copy)
+struct Aim { row: i64, x: f64, hold: bool, clicks: u32 = 1 }
+
+/// Something being written: the file it is in, what stood there before, and how many steps could be undone then.
+struct Hand { doc: u64 = 0, was: str = "", steps: u64 = 0, dirty: bool = false, made: bool = false, kept: bool = false, past: Vec<(str, u64)> = [], last: u64 = 0 }
+
+/// `made`: it came to the page only now, and goes again when nothing is written.
+fn Session.write_at(mut s: Session, what: For, move text: str, steps: u64, dirty: bool, made: bool) {
+    let .Some((_, d)) = s.here() else { return }
+    s.hand = Hand { doc: s.docs[d].id, was: text.clone(), steps, dirty, made, kept: made }
+    s.note_for = what
+    s.line = Line.of(move text)
+    s.mode = .Write
+    s.wait = ""
+    s.count = ""
+    s.caret = .None
+    s.lit = []
+    s.aim = .None
+    s.to_measure = true
+    s.rev += 1
+}
+
+/// The mark that is being written: its file, its page, and which it is there.
+fn Session.hand_on(s: Session) -> Option<(u64, u64, u64)> {
+    if !(s.mode is .Write) { return .None }
+    let .Words(p, i) = s.note_for else { return .None }
+    let .Some(d) = s.doc_no(s.hand.doc) else { return .None }
+    if p >= s.docs[d].sheets.len() || i >= s.docs[d].sheets[p].marks.len() || !(s.docs[d].sheets[p].marks[i].sort is .Text) { return .None }
+    .Some((d, p, i))
+}
+
+fn Session.write_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let field = s.note_for is .Field(_, _)
+    let was = s.line.text.clone()
+    let at = s.line.at
+    s.rev += 1
+    // Writing over something, or somewhere else, is a step of its own.
+    let (lo, hi) = s.line.chosen()
+    if lo != hi || k.ch == UP || k.ch == DOWN || k.ch == LEFT || k.ch == RIGHT || k.ch == HOME || k.ch == END { s.hand.last = 0 }
+    match k.ch {
+        ESC => { s.write_done(); return }
+        ENTER => if field || k.ctrl { s.write_done(); return } else { s.line.put("\n") }
+        TAB | BACK_TAB => if field { s.write_done(); s.next_field(if k.ch == TAB { 1 } else { 0 - 1 }); return } else { s.line.put("    ") }
+        UP | DOWN => { if !field { s.aim = .Some(Aim { row: s.caret_row.to_i64() + (if k.ch == UP { 0 - 1 } else { 1 }), x: s.caret_x, hold: k.shift }); s.to_measure = true }; return }
+        LEFT | RIGHT | HOME | END => {
+            let (a, b) = s.line.chosen()
+            if k.shift { if s.line.from is .None { s.line.from = .Some(at) } } else { s.line.from = .None }
+            if !k.shift && a != b && (k.ch == LEFT || k.ch == RIGHT) { s.line.at = if k.ch == LEFT { a } else { b } }
+            else if k.ch == LEFT { if k.alt { s.line.word_left() } else { s.line.left() } }
+            else if k.ch == RIGHT { if k.alt { s.line.word_right() } else { s.line.right() } }
+            else if k.ch == HOME { while s.line.at > 0 && s.line.text.byte(s.line.at - 1) != '\n' { s.line.at -= 1 } }
+            else { while s.line.at < s.line.text.len() && s.line.text.byte(s.line.at) != '\n' { s.line.at += 1 } }
+            s.to_measure = true
+            return
+        }
+        DELETE => if !s.line.cut() { let _ = s.line.key(k) }
+        RUBOUT => if k.alt { s.line.rub_word() } else { s.line.rub() }
+        _ => if !s.line.key(k) { return }
+    }
+    s.written(was, at, if k.ch == 32 || k.ch == ENTER { 2 } else if k.ch == RUBOUT || k.ch == DELETE || k.ctrl { 3 } else { 1 })
+}
+
+/// The words are others than before. `how` is 1 for a letter, 2 for what ends a word and 3 for taking away: each run of
+/// one of them is one step back.
+fn Session.written(mut s: Session, was: str, at: u64, how: u64) {
+    s.to_measure = true
+    if s.line.text == was { return }
+    if how != s.hand.last || how == 2 { s.hand.past.push((was.clone(), at)); if s.hand.past.len() > 200 { let _ = s.hand.past.try_remove(0) } }
+    s.hand.last = how
+    s.on_page()
+}
+
+/// Puts what is written so far on the page.
+fn Session.on_page(mut s: Session) {
+    let .Some((d, p, i)) = s.hand_on() else { return }
+    if !s.hand.kept { s.docs[d].keep(); s.hand.kept = true }
+    s.docs[d].sheets[p].marks[i].text = s.line.text.clone()
+    s.docs[d].rev += 1
+    s.docs[d].dirty = true
+    s.to_measure = true
+}
+
+/// The last word again as it was. False when there is nothing to take back in what is being written.
+pub fn Session.write_back(mut s: Session) -> bool {
+    let q = s.hand.past.try_pop()
+    let .Some((t, at)) = move q else { return false }
+    s.line = Line { text: t, at }
+    s.hand.last = 0
+    s.on_page()
+    s.rev += 1
+    true
+}
+pub fn Session.write_all(mut s: Session) { s.line.from = .Some(0); s.line.at = s.line.text.len(); s.to_measure = true; s.rev += 1 }
+/// Copies what is chosen in it, and takes it away as well when it is `cut`.
+pub fn Session.write_copy(mut s: Session, cut: bool) {
+    let (a, b) = s.line.chosen()
+    if a == b { return }
+    s.asks.push(.Copy(s.line.text[a..b].clone()))
+    if cut { let was = s.line.text.clone(); let at = s.line.at; let _ = s.line.cut(); s.written(was, at, 3) }
+    s.rev += 1
+}
+
+/// Done with it. What was written stays, and words that were rubbed out altogether go from the page.
+pub fn Session.write_done(mut s: Session) {
+    if !(s.mode is .Write) { return }
+    let t = s.line.text.clone()
+    let on = s.hand_on()
+    let same = t == s.hand.was
+    s.line = Line {}
+    s.caret = .None
+    s.lit = []
+    s.aim = .None
+    s.grab = .None
+    s.rev += 1
+    if s.note_for is .Field(p, at) { s.mode = .Read; if !same { s.put_in(p, at, t) }; return }
+    s.mode = .Edit
+    s.tool = .None
+    let .Some((d, p, i)) = on else { s.picked = .None; return }
+    let nothing = if s.hand.was.is_empty() { t.trim().is_empty() } else { same && s.docs[d].undo.len() <= s.hand.steps + 1 }
+    if s.hand.made && nothing {
+        // As if it had never been begun.
+        while s.docs[d].undo.len() > s.hand.steps { if !s.docs[d].step_back() { break } }
+        s.docs[d].redo = []
+        s.docs[d].dirty = s.hand.dirty
+        s.picked = .None
+        if i < s.docs[d].sheets[p].marks.len() { let m = s.docs[d].sheets[p].marks[i].clone(); if m.sort is .Text && m.text.trim().is_empty() { let _ = s.docs[d].sheets[p].marks.try_remove(i) } }
+    } else if t.trim().is_empty() { let _ = s.docs[d].sheets[p].marks.try_remove(i); s.picked = .None } else { s.unmeasured() }
+    s.docs[d].rev += 1
+    s.list_notes()
+}
+
+/// The pointer was pressed somewhere while words are being written. True when that was only to be done with them.
+pub fn Session.write_leave(mut s: Session, doc: u64, p: u64, at: leaf.P2) -> bool {
+    if !(s.mode is .Write) { return false }
+    if s.note_for is .Field(q, k) {
+        if q == p && s.hand.doc == doc { if s.doc_no(doc) is .Some(d) { if s.docs[d].leaf_at(p) is .Some(n) { for f in s.docs[d].leaves[n].text.fields { if f.at == k && f.place.holds(at) { return true } } } } }
+        s.write_done()
+        return false
+    }
+    if s.hand_on() is .Some((d, q, i)) { if s.hand.doc == doc && q == p && s.docs[d].sheets[p].marks[i].bounds().grow(5.0).holds(at) { return false } }
+    // Nothing was written yet: it begins here instead.
+    let none = s.hand.made && s.line.text.is_empty()
+    s.write_done()
+    if none { s.tool = .Some(.Text); return false }
+    s.picked = .None
+    if s.doc_no(doc) is .Some(d) { if s.mark_at(d, p, at) is .Some(_) || s.old_words(d, p, at) is .Some(_) { return false } }
+    true
+}
+
+/// The caret goes to the letter under the pointer.
+fn Session.aim_at(mut s: Session, at: leaf.P2, hold: bool, clicks: u32) {
+    let .Some((d, p, i)) = s.hand_on() else { return }
+    let m = s.docs[d].sheets[p].marks[i].clone()
+    if m.areas.len() == 0 { return }
+    s.hand.last = 0
+    let g = leaf.Geo { turn: m.turn, ..s.docs[d].geo(p) }
+    let q = g.seen_area(m.areas[0])
+    let v = g.seen(at)
+    s.aim = .Some(Aim { row: ((v.y - q.y) / (m.size * leaf.LEAD)).floor().to_i64(), x: v.x - q.x, hold, clicks })
+    s.to_measure = true
+    s.rev += 1
+}
+
+/// Where each row of words begins, and how long it is.
+fn rows_of(t: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let a: u64 = 0
+    for l in t.split("\n") { out.push((a, l.len())); a += l.len() + 1 }
+    out
+}
+fn wide_of(t: str, size: f64) -> f64 needs { leaf.Mac } { if t.is_empty() { 0.0 } else { let (w, _) = leaf.room_for(t, size); w - 1.0 } }
+
+/// A line that would leave the page goes on in the next one. The space it is broken at becomes the break, so that the
+/// caret stays where it is.
+fn folded(move t: str, size: f64, room: f64) -> str needs { leaf.Mac } {
+    if room < size * 3.0 { return t }
+    let a: u64 = 0
+    while a < t.len() {
+        let e = a
+        while e < t.len() && t.byte(e) != '\n' { e += 1 }
+        if wide_of(t[a..e].clone(), size) > room {
+            let k = e
+            let at: Option<u64> = .None
+            while k > a { k -= 1; if t.byte(k) == ' ' && k > a && wide_of(t[a..k].clone(), size) <= room { at = .Some(k); break } }
+            if at is .Some(q) { t = "${t[..q]}\n${t[q + 1..]}"; a = q + 1; continue }
+        }
+        a = e + 1
+    }
+    t
+}
+
+/// Gives the words that are being written their room, and finds out where the caret is.
+fn Session.measure_hand(mut s: Session) needs { leaf.Mac } {
+    let .Some((d, p, i)) = s.hand_on() else { return }
+    let m = s.docs[d].sheets[p].marks[i].clone()
+    if m.areas.len() == 0 { return }
+    let g = leaf.Geo { turn: m.turn, ..s.docs[d].geo(p) }
+    let q = g.seen_area(m.areas[0])
+    let (pw, _) = g.size()
+    if s.hand.kept {
+        let t = folded(s.line.text.clone(), m.size, pw - q.x - 8.0)
+        if t != s.line.text { s.line.text = t; s.docs[d].sheets[p].marks[i].text = s.line.text.clone(); s.docs[d].rev += 1 }
+    }
+    let t = s.line.text.clone()
+    let (w, h) = leaf.room_for(t, m.size)
+    s.docs[d].sheets[p].marks[i].areas = [g.real_area(leaf.area(q.x, q.y, w, h))]
+    let rows = rows_of(t)
+    let to = s.aim
+    s.aim = .None
+    if to is .Some(z) {
+        let at: u64 = 0
+        if z.row >= rows.len().to_i64() { at = t.len() }
+        else if z.row >= 0 {
+            // Of all places between two letters the nearest.
+            let (a, n) = rows[z.row.to_u64()]
+            let k = a
+            let best = 1.0e9
+            while k <= a + n {
+                let off = (wide_of(t[a..k].clone(), m.size) - z.x).abs()
+                if off < best { best = off; at = k }
+                k += 1
+                while k < a + n && !t.is_char_boundary(k) { k += 1 }
+            }
+        }
+        if z.hold { if s.line.from is .None { s.line.from = .Some(s.line.at) } } else { s.line.from = .None }
+        s.line.at = at
+        if z.clicks == 2 { s.line.take_word() } else if z.clicks > 2 { s.line.from = .Some(0); s.line.at = t.len() }
+    }
+    let (lo, hi) = s.line.chosen()
+    s.lit = []
+    for r in 0..rows.len() {
+        let (a, n) = rows[r]
+        let y = q.y + m.size * (leaf.LEAD * r.to_f64() + 0.1)
+        if s.line.at >= a && s.line.at <= a + n {
+            s.caret_row = r
+            s.caret_x = wide_of(t[a..s.line.at].clone(), m.size)
+            s.caret = .Some(g.real_area(leaf.area(q.x + s.caret_x, y, 0.01, m.size * 1.12)))
+        }
+        let from = std.num.max(lo, a)
+        let end = std.num.min(hi, a + n)
+        if from < end { let x = wide_of(t[a..from].clone(), m.size); s.lit.push(g.real_area(leaf.area(q.x + x, y, wide_of(t[a..end].clone(), m.size) - x, m.size * 1.12))) }
+    }
+    s.rev += 1
+}
+
+// ---------------------------------------------------------------- words that are in the file already
+
+/// Words on the page that a reader of PDFs put there, this one or another.
+fn Session.old_words(s: Session, d: u64, p: u64, at: leaf.P2) -> Option<leaf.Old> {
+    let .Some(n) = s.docs[d].leaf_at(p) else { return .None }
+    for o in s.docs[d].leaves[n].text.olds { if o.sort == "FreeText" && !s.docs[d].sheets[p].gone.contains(o.at) && o.place.holds(at) { return .Some(o.clone()) } }
+    .None
+}
+
+/// Takes them out of the file and puts them on the page as if they had just been written, to be moved or written on.
+fn Session.take_up(mut s: Session, d: u64, p: u64, o: leaf.Old) {
+    s.docs[d].keep()
+    s.docs[d].sheets[p].gone.push(o.at)
+    // The room around words is what `note` in leaf gives them.
+    let a = o.place
+    let m = leaf.Mark { sort: .Text, text: o.text.replace("\r\n", "\n").replace("\r", "\n"), tint: o.ink, size: if o.size > 1.0 { o.size } else { 12.0 }, areas: [leaf.area(a.x + 2.0, a.y + 4.0, std.f64.max(a.w - 12.0, 4.0), std.f64.max(a.h - 6.0, 4.0))] }
+    s.docs[d].sheets[p].marks.push(m)
+    s.picked = .Some((p, s.docs[d].sheets[p].marks.len() - 1))
+    s.tool = .None
+    s.mode = .Edit
+    s.list_notes()
+    s.rev += 1
+}
+fn Session.write_old(mut s: Session, d: u64, p: u64, o: leaf.Old) {
+    let steps = s.docs[d].undo.len()
+    let dirty = s.docs[d].dirty
+    s.take_up(d, p, o)
+    let i = s.docs[d].sheets[p].marks.len() - 1
+    s.write_at(.Words(p, i), s.docs[d].sheets[p].marks[i].text.clone(), steps, dirty, true)
+}
+/// The words a line of the list of notes stands for, when that is what it is.
+fn Session.old_note(s: Session, q: Note) -> Option<leaf.Old> {
+    let .Some((_, d)) = s.here() else { return .None }
+    for (o, _) in s.docs[d].olds[s.docs[d].sheets[q.page].page] { if o.at == q.at && o.sort == "FreeText" { return .Some(o.clone()) } }
+    .None
+}

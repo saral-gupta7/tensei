@@ -22,14 +22,39 @@ pub const PAGE_DOWN: u32 = 0xe109
 pub fn key(ch: u32) -> Key { Key { ch } }
 
 /// One line being typed, and where in it.
-pub struct Line { pub text: str = "", pub at: u64 = 0 }
+/// `from` is the other end of what is chosen in it.
+pub struct Line { pub text: str = "", pub at: u64 = 0, pub from: Option<u64> = .None }
 
 pub fn Line.of(move text: str) -> Line {
     let at = text.len()
     Line { text, at }
 }
 
+/// What is chosen in it: from where, and to where.
+pub fn Line.chosen(l: Line) -> (u64, u64) { if l.from is .Some(a) { (std.num.min(a, l.at), std.num.min(std.num.max(a, l.at), l.text.len())) } else { (l.at, l.at) } }
+/// Takes away what is chosen. False when nothing is.
+pub fn Line.cut(mut l: Line) -> bool {
+    let (a, b) = l.chosen()
+    l.from = .None
+    if a == b { return false }
+    let next = "${l.text[..a]}${l.text[b..]}"
+    l.text = move next
+    l.at = a
+    true
+}
+fn parts(c: u8) -> bool { c == ' ' || c == '\n' }
+pub fn Line.word_left(mut l: Line) { while l.at > 0 && parts(l.text.byte(l.at - 1)) { l.at -= 1 }; while l.at > 0 && !parts(l.text.byte(l.at - 1)) { l.at -= 1 } }
+pub fn Line.word_right(mut l: Line) { while l.at < l.text.len() && parts(l.text.byte(l.at)) { l.at += 1 }; while l.at < l.text.len() && !parts(l.text.byte(l.at)) { l.at += 1 } }
+/// Chooses the word it is in.
+pub fn Line.take_word(mut l: Line) {
+    let a = l.at
+    while a > 0 && !parts(l.text.byte(a - 1)) { a -= 1 }
+    while l.at < l.text.len() && !parts(l.text.byte(l.at)) { l.at += 1 }
+    l.from = .Some(a)
+}
+
 pub fn Line.put(mut l: Line, s: str) {
+    let _ = l.cut()
     let a: view str = l.text[..l.at]
     let b: view str = l.text[l.at..]
     let next = "$a$s$b"
@@ -47,6 +72,7 @@ pub fn Line.right(mut l: Line) {
 }
 
 pub fn Line.rub(mut l: Line) {
+    if l.cut() { return }
     let end = l.at
     l.left()
     let a: view str = l.text[..l.at]
@@ -56,6 +82,7 @@ pub fn Line.rub(mut l: Line) {
 }
 
 pub fn Line.rub_word(mut l: Line) {
+    if l.cut() { return }
     let end = l.at
     while l.at > 0 && l.text.byte(l.at - 1) == ' ' { l.at -= 1 }
     while l.at > 0 && l.text.byte(l.at - 1) != ' ' && l.text.byte(l.at - 1) != '/' { l.at -= 1 }

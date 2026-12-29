@@ -241,7 +241,7 @@ pub fn Session.side_key(mut s: Session, k: Key) needs { std.sys.Fs } {
         'l' | RIGHT => s.mode = .Read
         'o' => s.side_go(s.side_at)
         'd' | RUBOUT | DELETE => if notes { s.rub_note(s.side_at) }
-        'c' | 'e' | 'i' => if notes && s.side_at < n { let q = s.notes[s.side_at].clone(); if q.old { s.say("That one was made elsewhere. d takes it away") } else { s.side_go(s.side_at); s.picked = .Some((q.page, q.at)); s.mode = .Read; s.write_on() } }
+        'c' | 'e' | 'i' => if notes && s.side_at < n { let q = s.notes[s.side_at].clone(); if q.old { let o = s.old_note(q); if o is .Some(w) { s.side_go(s.side_at); let d = s.di() ?? 0; s.write_old(d, q.page, w) } else { s.say("That one was made elsewhere. d takes it away") } } else { s.side_go(s.side_at); s.picked = .Some((q.page, q.at)); s.mode = .Read; s.write_on() } }
         'y' => if notes && s.side_at < n { let q = s.notes[s.side_at].clone(); s.asks.push(.Copy(if q.quote.is_empty() { q.text.clone() } else { q.quote.clone() })); s.say("Copied") }
         'u' => s.undo()
         'x' => if notes { s.run("notes") }

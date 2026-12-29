@@ -3,7 +3,7 @@ namespace tensei
 
 /// What the pointer holds on to between going down and coming up.
 @derive(Copy, Eq)
-pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Link(u64), Corner(leaf.P2) }
+pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Link(u64), Corner(leaf.P2), Letters, Old(u64) }
 
 @derive(Copy, Eq)
 pub enum Poke { Down, Move, Up }
@@ -144,7 +144,7 @@ pub fn Session.fill(mut s: Session, p: u64, f: leaf.Field) {
             for i in 0..f.ways.len() { if f.ways[i] == now { k = i + 1 } }
             if f.ways.len() > 0 { s.put_in(p, f.at, f.ways[k % f.ways.len()]) }
         }
-        _ => { s.cover(.Note); s.note_for = .Field(p, f.at); s.line = Line.of(now) }
+        _ => s.write_at(.Field(p, f.at), now, 0, false, false)
     }
 }
 
@@ -163,7 +163,7 @@ pub fn Session.next_field(mut s: Session, by: i64) {
     else { for i in 0..all.len() { if all[i].0 >= here { to = i; break } } }
     let (p, f) = all[to].clone()
     // Something that is ticked is only gone to: ticking it is for Space.
-    if f.kind == 0 { s.fill(p, f) } else { if s.over() { s.uncover() }; s.field_at = .Some((p, f.at)); s.bring(p, f.place) }
+    if f.kind == 0 { s.fill(p, f) } else { if s.over() { s.uncover() }; s.write_done(); s.field_at = .Some((p, f.at)); s.bring(p, f.place) }
 }
 
 /// Enter or Space on the field one is at.
@@ -469,11 +469,10 @@ fn Session.begin_words(mut s: Session, p: u64, at: leaf.P2) {
     let q = g.seen(at)
     let m = s.new_mark(.Text, g.turn)
     m.areas = [g.real_area(leaf.area(q.x, q.y - m.size * 0.6, 40.0, m.size * 1.3))]
+    let steps = s.docs[d].undo.len()
+    let dirty = s.docs[d].dirty
     s.add_mark(p, m)
-    s.fresh = true
-    s.cover(.Note)
-    s.note_for = .Words(p, s.docs[d].sheets[p].marks.len() - 1)
-    s.line = Line {}
+    s.write_at(.Words(p, s.docs[d].sheets[p].marks.len() - 1), "", steps, dirty, true)
 }
 
 /// Writes in the mark that is picked: its words, or its comment.
@@ -481,7 +480,8 @@ pub fn Session.write_on(mut s: Session) {
     if s.picked_there() is .Some((d, p, i)) {
         let m = s.docs[d].sheets[p].marks[i].clone()
         s.fresh = false
-        if m.sort is .Text { s.cover(.Note); s.note_for = .Words(p, i) } else if m.sort is .Glow | .Under | .Strike { s.cover(.Note); s.note_for = .Comment(p, i) } else { return }
+        if m.sort is .Text { s.mode = .Edit; s.write_at(.Words(p, i), m.text.clone(), s.docs[d].undo.len(), s.docs[d].dirty, false); return }
+        if m.sort is .Glow | .Under | .Strike { s.cover(.Note); s.note_for = .Comment(p, i) } else { return }
         s.line = Line.of(m.text.clone())
         s.rev += 1
     }
@@ -494,19 +494,8 @@ pub fn Session.note_done(mut s: Session, keep: bool) needs { std.sys.Fs } {
     s.uncover()
     let .Some((_, d)) = s.here() else { return }
     match what {
-        .Words(p, i) => {
-            if i >= s.docs[d].sheets[p].marks.len() { return }
-            if keep && !t.trim().is_empty() {
-                if !s.fresh { s.docs[d].keep() }
-                s.docs[d].sheets[p].marks[i].text = t
-                s.unmeasured()
-                s.docs[d].rev += 1
-            } else if s.fresh { let _ = s.docs[d].step_back(); s.picked = .None; if keep { s.tool = .None } } else if keep { s.picked = .Some((p, i)); s.rub_mark() }
-            s.fresh = false
-        }
         .Comment(p, i) => if keep && i < s.docs[d].sheets[p].marks.len() { if !s.fresh { s.docs[d].keep() }; s.docs[d].sheets[p].marks[i].text = t; s.docs[d].rev += 1; s.fresh = false }
-        .Field(p, at) => if keep { s.put_in(p, at, t) }
-        .Place(p) => { let _ = p }
+        .Words(_, _) | .Field(_, _) | .Place(_) => ()
         .Merge => if keep && !t.trim().is_empty() { s.merge(t.trim()) }
     }
     s.list_notes()
@@ -519,6 +508,7 @@ fn Session.unmeasured(mut s: Session) { s.to_measure = true }
 pub fn Session.measure(mut s: Session) needs { leaf.Mac } {
     if !s.to_measure { return }
     s.to_measure = false
+    if s.mode is .Write { s.measure_hand(); return }
     for d in 0..s.docs.len() { for p in 0..s.docs[d].sheets.len() { for i in 0..s.docs[d].sheets[p].marks.len() {
         if !(s.docs[d].sheets[p].marks[i].sort is .Text) { continue }
         let m = s.docs[d].sheets[p].marks[i].clone()
@@ -598,6 +588,7 @@ pub fn Session.poke(mut s: Session, how: Poke, p: u64, at: leaf.P2, clicks: u32,
 fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, add: bool, far: f64) {
     s.from = at
     s.moved = false
+    if s.mode is .Write { s.aim_at(at, add, clicks); s.grab = .Letters; return }
     let g = s.docs[d].geo(p)
     if s.mode is .Snip {
         let q = g.seen(at)
@@ -611,15 +602,23 @@ fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, a
         if s.tool is .Some(t) {
             match t {
                 .Pen => { let m = s.new_mark(t, g.turn); m.lines = [[at]]; s.draft = .Some((p, m)); s.grab = .Draw }
-                .Text => { if s.mark_at(d, p, at) is .Some(i) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.picked = .Some((p, i)); s.write_on(); return } }; s.begin_words(p, at) }
+                .Text => { if s.mark_at(d, p, at) is .Some(i) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.picked = .Some((p, i)); s.write_on(); s.aim_at(at, false, 1); return } }; if s.old_words(d, p, at) is .Some(o) { s.write_old(d, p, o); s.aim_at(at, false, 1); return }; s.begin_words(p, at) }
                 _ => { s.draft = .Some((p, s.new_mark(t, g.turn))); s.grab = .Draw }
             }
-            s.picked = if s.mode is .Note { s.picked } else { .None }
+            s.picked = if s.mode is .Write { s.picked } else { .None }
             s.rev += 1
             return
         }
         if s.corner_at(p, at, far) is .Some(o) { s.grab = .Corner(o); s.rev += 1; return }
-        if s.mark_at(d, p, at) is .Some(i) { s.picked = .Some((p, i)); s.grab = .Carry; if clicks == 2 { s.grab = .None; s.write_on() }; s.rev += 1; return }
+        if s.mark_at(d, p, at) is .Some(i) {
+            s.twice = if s.picked is .Some(o) { o == (p, i) } else { false }
+            s.picked = .Some((p, i))
+            s.grab = .Carry
+            if clicks == 2 { s.grab = .None; s.write_on(); s.aim_at(at, false, 1) }
+            s.rev += 1
+            return
+        }
+        if s.old_words(d, p, at) is .Some(o) { if clicks == 2 { s.write_old(d, p, o); s.aim_at(at, false, 1) } else { s.picked = .None; s.grab = .Old(o.at); s.rev += 1 }; return }
         s.picked = .None
         s.rev += 1
         if clicks < 2 { return }
@@ -630,8 +629,9 @@ fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, a
     if clicks == 1 && !add {
         for i in 0..s.docs[d].leaves[n].text.links.len() { if s.docs[d].leaves[n].text.links[i].at.holds(at) { s.grab = .Link(i); return } }
         for f in s.docs[d].leaves[n].text.fields.clone() { if f.place.holds(at) { s.fill(p, f); return } }
-        if s.mark_at(d, p, at) is .Some(i) { if !(s.docs[d].sheets[p].marks[i].sort is .Glow | .Under | .Strike) { s.pick(p, i); s.grab = .Carry; return } }
+        if s.mark_at(d, p, at) is .Some(i) { if !(s.docs[d].sheets[p].marks[i].sort is .Glow | .Under | .Strike) { s.pick(p, i); s.twice = false; s.grab = .Carry; return } }
     }
+    if clicks == 2 { if s.old_words(d, p, at) is .Some(o) { s.write_old(d, p, o); s.aim_at(at, false, 1); return } }
     let hit = letter_at(s.docs[d].leaves[n].text, at, far)
     if hit is .None { hit = letter_at(s.docs[d].leaves[n].text, at, far * 14.0); if clicks > 1 { hit = .None } }
     let .Some(i) = hit else { s.leave_select(); return }
@@ -666,13 +666,20 @@ fn Session.poke_move(mut s: Session, d: u64, p: u64, at: leaf.P2, add: bool) {
             s.draft = .Some((q, m))
             s.draws += 1
         }
+        .Letters => { s.aim_at(at, true, 1); return }
+        .Old(k) => {
+            // Words that are in the file come along once they are pulled.
+            let .Some(o) = s.old_words(d, p, s.from) else { s.grab = .None; return }
+            if o.at != k { return }
+            s.take_up(d, p, o)
+            s.grab = .Carry
+            s.shift_from(d, p, at)
+        }
         .Carry => if s.picked_there() is .Some((_, q, i)) {
             if q != p { return }
             if first { s.docs[d].keep() }
-            let m = s.docs[d].sheets[p].marks[i].moved(at.x - s.from.x, at.y - s.from.y)
-            s.docs[d].sheets[p].marks[i] = m
-            s.docs[d].rev += 1
-            s.from = at
+            let _ = i
+            s.shift_from(d, p, at)
         }
         .Corner(o) => if s.picked_there() is .Some((_, q, i)) {
             if q != p { return }
@@ -686,6 +693,14 @@ fn Session.poke_move(mut s: Session, d: u64, p: u64, at: leaf.P2, add: bool) {
         _ => ()
     }
     s.rev += 1
+}
+
+fn Session.shift_from(mut s: Session, d: u64, p: u64, at: leaf.P2) {
+    let .Some((_, _, i)) = s.picked_there() else { return }
+    let m = s.docs[d].sheets[p].marks[i].moved(at.x - s.from.x, at.y - s.from.y)
+    s.docs[d].sheets[p].marks[i] = m
+    s.docs[d].rev += 1
+    s.from = at
 }
 
 fn Session.poke_up(mut s: Session, d: u64, p: u64, at: leaf.P2) needs { std.sys.Fs } {
@@ -704,7 +719,9 @@ fn Session.poke_up(mut s: Session, d: u64, p: u64, at: leaf.P2) needs { std.sys.
             if m.sort is .Pen { s.picked = .None }
         }
         .Part => if !s.moved { s.snip = .None }
-        .Carry | .Corner(_) => if s.moved { s.list_notes() }
+        // Pressed once more where it was picked before, without pulling: it is to be written in.
+        .Carry | .Corner(_) => if s.moved { s.list_notes() } else if was is .Carry && s.twice { if s.picked_there() is .Some((_, _, i)) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.write_on(); s.aim_at(at, false, 1) } } }
+        .Old(_) => if !s.moved { s.say("Press twice to write in it, or pull it elsewhere") }
         _ => ()
     }
     s.rev += 1

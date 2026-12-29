@@ -38,10 +38,12 @@ pub fn Desk.draw(mut d: Desk, f: File, s: Sheet, g: Geo, l: Look) -> Option<imag
     Mac.concat(ctx, m)
     Mac.clip(ctx, g.x, g.y, g.w, g.h)
     Mac.page(ctx, Mac.ask(p, Mac.name(c"pageRef")))
+    // What is written in black has to turn light with the rest of the page.
+    olds(ctx, p, s, true, false)
     Mac.flush(ctx)
     if l.tint { tinge(mut px, l.paper, l.ink) }
     let dark = l.tint && !pale(l.paper)
-    olds(ctx, p, s, dark)
+    olds(ctx, p, s, false, dark)
     for q in s.marks { paint(ctx, q, dark) }
     Mac.flush(ctx)
     Mac.pop(ctx)
@@ -51,8 +53,9 @@ pub fn Desk.draw(mut d: Desk, f: File, s: Sheet, g: Geo, l: Look) -> Option<imag
     .Some(image.Image { w: l.w.to_u32(), h: l.h.to_u32(), pixels: px })
 }
 
-/// The marks the file has already, without those that are to go, and forms as they were filled in.
-fn olds(ctx: u64, p: u64, s: Sheet, dark: bool) needs { Mac } {
+/// The marks the file has already, without those that are to go, and forms as they were filled in. `words`: only what is
+/// written, or only what is not.
+fn olds(ctx: u64, p: u64, s: Sheet, words: bool, dark: bool) needs { Mac } {
     let all = Mac.ask(p, Mac.name(c"annotations"))
     let n = count(all)
     if n == 0 { return }
@@ -60,7 +63,7 @@ fn olds(ctx: u64, p: u64, s: Sheet, dark: bool) needs { Mac } {
         if s.gone.contains(i) { continue }
         let a = item(all, i)
         let sort = ours(Mac.ask(a, Mac.name(c"type")))
-        if sort == "Link" || sort == "Popup" { continue }
+        if sort == "Link" || sort == "Popup" || words != (sort == "Widget" || sort == "FreeText") { continue }
         // The same page may stand in the file twice, filled in differently: what was there comes back after.
         let was = ""
         let fill: Option<str> = .None
@@ -136,7 +139,10 @@ fn run(ctx: u64, l: [P2]) needs { Mac } {
 }
 
 /// Draws one mark. The canvas counts in the page's own points by now.
-fn paint(ctx: u64, m: Mark, dark: bool) needs { Mac } {
+fn paint(ctx: u64, m0: Mark, dark: bool) needs { Mac } {
+    let m = m0.clone()
+    // Black can't be seen on dark paper. It is only shown lighter there, and stays black in the file.
+    if dark && m.sort is .Text | .Pen | .Arrow | .Frame | .Sign | .Under | .Strike && red(m.tint) * 0.299 + green(m.tint) * 0.587 + blue(m.tint) * 0.114 < 0.25 { m.tint = 0xe9e4dc }
     let (r, g, b) = (red(m.tint), green(m.tint), blue(m.tint))
     Mac.push(ctx)
     Mac.cap(ctx, 1)

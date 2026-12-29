@@ -18,6 +18,7 @@
 
 - **Read.** Scroll, jump, search, follow links by letters, trim margins, one page, two, or all in a row. It remembers where you were, and reads a file again when it changes on disk.
 - **Mark.** Highlight, underline, strike out and comment. Draw with a pen, a thin arrow or a frame, or write on the page. Other readers can open and change these marks.
+- **Write.** Text goes straight onto the page: press where it is to begin, and type. `Enter` begins a new line, and `Esc` or a press elsewhere is the end of it. Press twice on text to write in it again, also once it is saved. Forms are filled in the same way.
 - **Sign.** Draw a signature or take it from a photo, whose paper is removed. It is a picture, not a certificate.
 - **Pictures.** Drop one on the page, paste it, or press `I` or the button. Move it with the pointer and pull a corner to size it. Once the file is saved it is part of the page.
 - **Cover for good.** `X` takes the words out of the file when you save. The page becomes a picture, with the other words still under it.
@@ -66,7 +67,7 @@
 | in the library: `O` `r` `d` | sort, rename, bin |
 | `go` | read a scan |
 | `qa` `@a` `.`, `:map` | record, play, once more, keys of your own |
-| `:update` | look for a newer Tensei |
+| `gu`, `:update` | look for a newer Tensei, and once more to get it |
 
 ## Your files
 

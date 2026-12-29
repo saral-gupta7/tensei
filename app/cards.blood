@@ -275,7 +275,6 @@ fn Face.sure(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
         .Close(_) => ("Save what you did to “$name”?", "The original is kept either way.", "Don’t save", "Cancel", true)
         .Quit => ("Save what you did to “$name”?", "The original is kept either way.", "Don’t save", "Cancel", true)
         .Restore(_, _) => ("Put “$name” back the way it was?", "All marks that were saved since go.", "Put it back", "Leave it", false)
-        .Newer(v) => ("Tensei $v is out", "You have ${f.s.version}. The new one goes in its place.", "Download", "Later", false)
         .Pages(_) => ("Cut these pages?", "u brings them back.", "Cut", "Keep", false)
     }
     let w = tensei.clampf(wide(sh, q, 14.5, BOLD) + 48.0, 390.0, std.f64.max(f.w - 60.0, 340.0))
@@ -338,7 +337,6 @@ fn Face.writing(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     let none = "What it is to say"
     match f.s.note_for {
         .Comment(p, i) => { title = "Comment"; none = "What there is to say about it"; if f.s.di() is .Some(d) { if p < f.s.docs[d].len() { if i < f.s.docs[d].sheets[p].marks.len() { quote = f.s.docs[d].sheets[p].marks[i].quote.clone() } } } }
-        .Field(p, at) => { title = "Fill in"; none = "Tab goes to the next one"; if f.s.di() is .Some(d) { if f.s.docs[d].leaf_at(p) is .Some(l) { for q in f.s.docs[d].leaves[l].text.fields { if q.at == at { quote = q.name.clone() } } } } }
         .Merge => { title = "Put in another PDF"; none = "~/Documents/other.pdf" }
         _ => quote = "⇧Enter begins a new line"
     }
@@ -702,6 +700,56 @@ fn Face.notice(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     f.fill(at, Fill { tint: th.panel, corner: 12.0, edge: .Some(tensei.mix(th.panel, th.text, 0.14)), lift: 0.6 })
     f.icon(mut sh, if f.heard_bad { "info" } else if busy || f.heard.ends_with("…") { "spark" } else { "check" }, box(at.x + 13.0, at.y + 10.5, 15.0, 15.0), if f.heard_bad { th.accent } else { tensei.mix(th.panel, th.text, 0.62) })
     let _ = f.words(sh, at.x + 37.0, at.y + 18.0, n + 4.0, text, 12.5, MEDIUM, th.strong)
+    for i in from..f.pieces.len() { f.pieces[i].kind = f.pieces[i].kind.faded(see) }
+}
+
+/// A newer Tensei, told of in the corner. It is in nobody's way: reading goes on beside it.
+fn Face.news(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let there = !(f.s.news is .None)
+    if there { f.told = f.s.news.clone() }
+    let dt = std.f64.min((f.now - std.num.min(f.told_at, f.now)).to_f64() / 1_000_000.0, 40.0)
+    f.told_at = f.now
+    let to = if there { 1.0 } else { 0.0 }
+    if f.still || !f.s.set.moves { f.told_by = to } else if f.told_by != to { f.told_by = tensei.clampf(f.told_by + (if there { dt / 220.0 } else { 0.0 - dt / 140.0 }), 0.0, 1.0); f.more = true }
+    if f.told_by <= 0.0 { return }
+    let see = 1.0 - (1.0 - f.told_by) * (1.0 - f.told_by)
+    let th = f.th()
+    let (icon, head, note): (str, str, str) = match f.told {
+        .Out(v) => ("save", "Tensei $v is out", "You have ${f.s.version}")
+        .Asking => ("spark", "Looking for a newer Tensei", "")
+        .Newest => ("check", "You have the newest Tensei", "")
+        .Lost => ("info", "GitHub couldn’t be reached", "")
+        .None => ("", "", "")
+    }
+    let out = f.told is .Out(_)
+    f.layer = TOPMOST
+    let tw = std.f64.max(wide(sh, head, 12.5, MEDIUM), wide(sh, note, 11.5, SANS)).ceil()
+    let bw = if out { wide(sh, "Get it", 12.0, BOLD).ceil() + 22.0 } else { 0.0 }
+    let h = if out { 54.0 } else { 38.0 }
+    let w = if out { 40.0 + tw + 18.0 + bw + 34.0 } else { 38.0 + tw + 16.0 }
+    let low = f.h - (if f.s.base() is .Welcome | .Home || !f.barred() { 0.0 } else { FOOT }) - 14.0
+    // What is said in the middle needs its room.
+    if f.heard_by > 0.0 && f.w < 940.0 { low -= 50.0 }
+    let at = box((f.w - w - 14.0 + (1.0 - see) * 14.0).round(), low - h, w, h)
+    let from = f.pieces.len()
+    f.fill(at, Fill { tint: th.panel, corner: 13.0, edge: .Some(tensei.mix(th.panel, th.text, 0.14)), lift: 0.6 })
+    let mid = at.y + h * 0.5
+    f.icon(mut sh, icon, box(at.x + 14.0, mid - 7.5, 15.0, 15.0), if out || f.told is .Lost { th.accent } else { tensei.mix(th.panel, th.text, 0.62) })
+    if there { f.zone(at, .Card) }
+    let _ = f.words(sh, at.x + 39.0, if out { mid - 8.0 } else { mid }, tw + 4.0, head, 12.5, MEDIUM, th.strong)
+    if out {
+        let _ = f.words(sh, at.x + 39.0, mid + 9.0, tw + 4.0, note, 11.5, SANS, th.muted)
+        let b = box(at.x + 39.0 + tw + 18.0, mid - 13.0, bw, 26.0)
+        let over = f.hover(b)
+        f.fill(b, Fill { tint: if over { tensei.mix(th.accent, 0xffffff, 0.16) } else { th.accent }, corner: 8.0 })
+        let _ = f.words(sh, b.x + 11.0, mid, bw, "Get it", 12.0, BOLD, ink_on(th.accent))
+        let c = box(b.x + bw + 5.0, mid - 12.0, 24.0, 24.0)
+        let on = f.hover(c)
+        if on { f.fill(c, Fill { tint: tensei.mix(th.panel, th.text, 0.1), corner: 7.0 }) }
+        f.icon(mut sh, "close", c.grow(-6.5), if on { th.strong } else { th.muted })
+        if there { f.zone(b, .Newer); f.zone(c, .Hush) }
+        if over { f.tip(sh, b.x + bw * 0.5, at.y - 34.0, "Download it", "g u") }
+    }
     for i in from..f.pieces.len() { f.pieces[i].kind = f.pieces[i].kind.faded(see) }
 }
 

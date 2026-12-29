@@ -179,3 +179,79 @@ test "what other apps hand over is read, be it a file or only a picture" {
         }?
     }
 }
+
+test "one writes on the page with the pointer and the Mac’s keys, and news stays in its corner" {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.ProcSys, std.sys.FsSys, std.sys.Host, leaf.Mac } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let sh = ui.Window.open(1200.0, 900.0, "Tensei", .Dark, .Headless { scale: ui.BackingScale.Retina2x })
+            dress(mut sh)
+            let q = Seen { a: App { f: Face { s: tensei.new_session(), w: 1200.0, h: 900.0, still: true } }, sc: ui.Scene.open<Msg>(256, 1200.0, 900.0), desk: leaf.Desk {} }
+            q.a.f.scale = 2.0
+            q.a.f.s.store = "$dir/store"
+            q.a.f.fit()
+            q.a.f.s.open([path.clone()])
+            q.settle(mut sh)
+            ui.dispatch(mut q.sc, mut q.a, Msg.Start)
+            q.settle(mut sh)
+            q.type_in(mut sh, "e")
+            for i in 0..MARKING.len() { if MARKING[i].icon == "text" { assert q.press(mut sh, .Tool(i)) } }
+            q.pull(mut sh, 500.0, 500.0, 500.0, 500.0)
+            assert q.a.f.s.mode is .Write && !q.a.f.carded()
+            q.type_in(mut sh, "Kind")
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Space })
+            q.type_in(mut sh, "words")
+            assert q.a.f.s.docs[0].sheets[0].marks[0].text == "Kind words"
+            // Over all of it from the left with the pointer, and something else in its place.
+            let v = q.a.f.s.pane_box(q.a.f.s.views[0].pane)
+            let b = q.a.f.s.views[0].room_of(q.a.f.s.docs[0], 0, q.a.f.s.docs[0].sheets[0].marks[0].areas[0])
+            let y = b.y + v.y + b.h * 0.5
+            q.pull(mut sh, b.x + v.x + 1.0, y, b.x + v.x + b.w + 2.0, y)
+            assert q.a.f.s.mode is .Write && q.a.f.s.lit.len() == 1
+            q.type_in(mut sh, "Good")
+            assert q.a.f.s.docs[0].sheets[0].marks[0].text == "Good"
+            q.with_cmd(mut sh, 'z')
+            assert q.a.f.s.docs[0].sheets[0].marks[0].text == "Kind words"
+            q.with_cmd(mut sh, 'a')
+            q.with_cmd(mut sh, 'x')
+            assert q.a.f.s.docs[0].sheets[0].marks[0].text.is_empty()
+            q.a.f.s.asks = []
+            q.a.write("Two\nrows")
+            assert q.a.f.s.docs[0].sheets[0].marks[0].text == "Two\nrows"
+            // Pressing beside it is done with it, and nothing else begins there.
+            q.pull(mut sh, 800.0, 700.0, 800.0, 700.0)
+            assert q.a.f.s.mode is .Edit && q.a.f.s.docs[0].sheets[0].marks.len() == 1
+            // Pressed once it is picked, pressed again it is written in.
+            q.pull(mut sh, b.x + v.x + 8.0, b.y + v.y + 8.0, b.x + v.x + 8.0, b.y + v.y + 8.0)
+            assert q.a.f.s.mode is .Edit && q.a.f.s.picked is .Some(_)
+            q.sc.input(mut q.a, ui.Input.Move { x: 20.0, y: 700.0 })
+            q.pull(mut sh, b.x + v.x + 8.0, b.y + v.y + 8.0, b.x + v.x + 8.0, b.y + v.y + 8.0)
+            assert q.a.f.s.mode is .Write
+            // ⌘S keeps it with the file.
+            q.with_cmd(mut sh, 's')
+            assert olds(path, 0).len() == 1 && olds(path, 0)[0].text == "Two\nrows"
+            // News: at the foot on the right, small, and reading goes on.
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            q.a.f.s.version = "0.1.0"
+            q.a.f.s.arrive(.Newest { version: "0.2.0", asked: true })
+            q.settle(mut sh)
+            assert !q.a.f.carded()
+            let at: tensei.Box4 = tensei.box(0.0, 0.0, 0.0, 0.0)
+            for z in q.a.f.zones { if z.hit is .Newer { at = z.at } }
+            assert at.x > 900.0 && at.y > 760.0 && at.x + at.w < 1200.0
+            let was = q.a.f.s.views[0].to_y
+            q.type_in(mut sh, "j")
+            assert q.a.f.s.views[0].to_y > was
+            assert q.press(mut sh, .Hush)
+            assert q.a.f.s.news is .None && q.a.f.s.asks.len() == 0
+            q.a.f.s.arrive(.Newest { version: "0.2.0", asked: false })
+            q.settle(mut sh)
+            assert q.press(mut sh, .Newer)
+            assert q.a.f.s.asks.len() == 1
+            assert q.a.f.s.asks[0] is .Open(_)
+            sh.close()
+        }?
+    }
+}
