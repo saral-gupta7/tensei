@@ -1,0 +1,707 @@
+/// What the window shows, as a flat list of pieces. The session decides, this lays out, and the view only draws the
+/// list. Pages come from workers: until one is there, what was there before stays, stretched to its new size.
+namespace tenseiapp
+
+pub const HEAD: f64 = 40.0
+pub const FOOT: f64 = 46.0
+pub const SIDE: f64 = 272.0
+const FADE_NS: u64 = 140_000_000
+const REST_NS: u64 = 380_000_000
+const NEAR_NS: u64 = 400_000_000
+/// How many pictures are kept, in bytes.
+const SPARE: u64 = 190_000_000
+
+/// Faces, in the order they are given to the window.
+pub const SANS: u8 = 16
+pub const MEDIUM: u8 = 17
+pub const BOLD: u8 = 18
+pub const MONO: u8 = 19
+pub const SHOW: u8 = 20
+
+/// From the back to the front: the pages, the bars, what opens, and what is said.
+pub const BARS: u64 = 1
+pub const CARDS: u64 = 2
+pub const TOPMOST: u64 = 3
+
+@derive(Copy)
+pub struct Fill { pub tint: u32 = 0, pub alpha: f64 = 1.0, pub corner: f64 = 0.0, pub edge: Option<u32> = .None, pub edge_w: f64 = 1.0, pub edge_alpha: f64 = 1.0, pub lift: f64 = 0.0, pub frost: f64 = 0.0 }
+
+pub enum Kind { Fill(Fill), Words { text: str, size: f64, face: u8, tint: u32, alpha: f64 }, Pic { id: ui.ImageId, corner: f64, alpha: f64, w: f64, h: f64 } }
+
+fn Kind.faded(k: Kind, by: f64) -> Kind {
+    match k {
+        .Words { text, size, face, tint, alpha } => .Words { text: text.clone(), size, face, tint, alpha: alpha * by }
+        .Fill(l) => .Fill(Fill { alpha: l.alpha * by, edge_alpha: l.edge_alpha * by, lift: l.lift * by, ..l })
+        .Pic { id, corner, alpha, w, h } => .Pic { id, corner, alpha: alpha * by, w, h }
+    }
+}
+
+pub struct Piece {
+    pub at: tensei.Box4
+    pub kind: Kind
+    pub layer: u64 = 0
+    /// Pieces with a name move to where they go next.
+    pub glide: str = ""
+    pub swell: f64 = 0.0
+    pub whose: u64 = 0
+    pub drift: f64 = 0.0
+    /// Only what is within it shows.
+    pub clip: Option<tensei.Box4> = .None
+}
+
+/// Something that can be pressed.
+@derive(Copy, Eq)
+pub enum Hit { Go(u64), Tool(u64), Key(u32), Row(u64), Tile(u64), Lay(u64), Set(u64), Less(u64), More(u64), Size(u64), Dress(u64), Side(u64), Sheet(u64), Hue(u64), Sign(u64), Pad, Canvas, Yes, No, Save, Card, Outside, Pick, Edge }
+@derive(Copy)
+pub struct Zone { pub at: tensei.Box4, pub hit: Hit, pub layer: u64 }
+
+/// A button: `does` is a command when it begins with `:`, and keys otherwise.
+pub struct Tool { pub icon: str, pub key: str, pub name: str, pub does: str, pub gap: bool = false }
+
+/// In the bar at the top.
+pub const GOES: [Tool; 6] = [
+    Tool { icon: "sheet", key: "-", name: "The PDFs in this folder", does: ":library" }
+    Tool { icon: "find", key: "/", name: "Search", does: ":find" }
+    Tool { icon: "theme", key: "⌘ T", name: "Theme", does: ":theme" }
+    Tool { icon: "info", key: "i", name: "About this file", does: ":info" }
+    Tool { icon: "settings", key: "⌘ ,", name: "Settings", does: ":settings" }
+    Tool { icon: "home", key: "g h", name: "Home", does: ":home" }
+]
+/// In the bar at the foot, for what one is doing.
+const READING: [Tool; 9] = [
+    Tool { icon: "list", key: "t", name: "Contents", does: ":contents" }
+    Tool { icon: "note", key: "g n", name: "Highlights and notes", does: ":marks" }
+    Tool { icon: "details", key: "T", name: "All pages", does: ":pages" }
+    Tool { icon: "words", key: "v", name: "Choose words", does: ":select", gap: true }
+    Tool { icon: "pen", key: "e", name: "Draw and write", does: ":tool" }
+    Tool { icon: "sign", key: "g s", name: "Sign", does: ":sign" }
+    Tool { icon: "snip", key: "x", name: "Capture a part", does: ":capture" }
+    Tool { icon: "save", key: "g x", name: "Export", does: ":export", gap: true }
+    Tool { icon: "spark", key: ":", name: "Everything there is to do", does: ":menu" }
+]
+const CHOOSING: [Tool; 8] = [
+    Tool { icon: "glow", key: "s", name: "Highlight", does: "s" }
+    Tool { icon: "under", key: "_", name: "Underline", does: "_" }
+    Tool { icon: "strike", key: "-", name: "Strike out", does: "-" }
+    Tool { icon: "note", key: "c", name: "Highlight with a comment", does: "c" }
+    Tool { icon: "copy", key: "y", name: "Copy", does: "y", gap: true }
+    Tool { icon: "text", key: "K", name: "What it means", does: "K" }
+    Tool { icon: "find", key: "*", name: "Where else it is", does: "*" }
+    Tool { icon: "check", key: "Esc", name: "Done", does: "<esc>", gap: true }
+]
+const MARKING: [Tool; 8] = [
+    Tool { icon: "pen", key: "p", name: "Pen", does: "p" }
+    Tool { icon: "arrow", key: "A", name: "Arrow", does: "A" }
+    Tool { icon: "frame", key: "s", name: "Frame", does: "s" }
+    Tool { icon: "text", key: "i", name: "Text", does: "i" }
+    Tool { icon: "sign", key: "S", name: "Signature", does: "S" }
+    Tool { icon: "hide", key: "X", name: "Cover for good", does: "X" }
+    Tool { icon: "undo", key: "u", name: "Undo", does: "u", gap: true }
+    Tool { icon: "check", key: "Esc", name: "Done", does: "<esc>" }
+]
+const SORTING: [Tool; 7] = [
+    Tool { icon: "scissors", key: "d", name: "Cut", does: "d" }
+    Tool { icon: "copy", key: "y", name: "Copy", does: "y" }
+    Tool { icon: "begin", key: "p", name: "Put in after this one", does: "p" }
+    Tool { icon: "turn", key: "r", name: "Rotate", does: "r" }
+    Tool { icon: "save", key: "g x", name: "Export", does: "gx", gap: true }
+    Tool { icon: "undo", key: "u", name: "Undo", does: "u" }
+    Tool { icon: "check", key: "Esc", name: "Done", does: "T", gap: true }
+]
+const TAKING: [Tool; 4] = [
+    Tool { icon: "page", key: "Space", name: "All of the page", does: "<space>" }
+    Tool { icon: "copy", key: "y", name: "Copy it", does: "y" }
+    Tool { icon: "check", key: "Enter", name: "Draw on it and save it", does: "<enter>" }
+    Tool { icon: "close", key: "Esc", name: "Never mind", does: "<esc>", gap: true }
+]
+const DRESSING: [Tool; 14] = [
+    Tool { icon: "arrow", key: "a", name: "Arrow", does: "a" }
+    Tool { icon: "pen", key: "p", name: "Pen", does: "p" }
+    Tool { icon: "frame", key: "s", name: "Frame", does: "s" }
+    Tool { icon: "glow", key: "m", name: "Highlight", does: "m" }
+    Tool { icon: "text", key: "i", name: "Text", does: "i" }
+    Tool { icon: "smear", key: "b", name: "Blur", does: "b" }
+    Tool { icon: "theme", key: "g", name: "Ground", does: "g", gap: true }
+    Tool { icon: "area", key: "o", name: "Room round it", does: "o" }
+    Tool { icon: "crop", key: "c", name: "Corners", does: "c" }
+    Tool { icon: "film", key: "f", name: "Kind of file", does: "f" }
+    Tool { icon: "undo", key: "u", name: "Undo", does: "u", gap: true }
+    Tool { icon: "copy", key: "y", name: "Copy it", does: "y" }
+    Tool { icon: "save", key: "Enter", name: "Save it", does: "<enter>" }
+    Tool { icon: "close", key: "Esc", name: "Back", does: "q" }
+]
+
+/// A picture on the graphics card. `marks` is how many marks a page had when it was drawn.
+struct Tex { slot: u64, id: ui.ImageId, w: f64, h: f64, last: u64, stamp: u64 = 0, born: u64 = 0, marks: u64 = 0, held: bool = false }
+
+pub struct Face {
+    pub s: tensei.Session
+    pub w: f64 = 1200.0, pub h: f64 = 800.0, pub scale: f64 = 2.0
+    pub x: f64 = -1.0, pub y: f64 = -1.0
+    /// Room for the window's own buttons.
+    pub lead: f64 = 84.0
+    pub now: u64 = 0
+    pub zones: Vec<Zone> = []
+    pub pieces: Vec<Piece> = []
+    layer: u64 = 0
+    clip: Option<tensei.Box4> = .None
+    pub come: f64 = 0.0
+    /// This is for a picture of the window: nothing moves.
+    pub still: bool = false
+    /// Something is on its way, so it has to be laid out again.
+    pub more: bool = false
+    tex: Vec<Tex> = []
+    /// Pictures that are to be seen and aren't there, the most wanted first, and those that were asked for.
+    pub wants: Vec<(u64, u64, u64, tensei.Job)> = []
+    pub asked: Vec<(u64, u64, u64)> = []
+    pub turns: u64 = 0
+    pub held: Option<Hit> = .None
+    list_top: u64 = 0
+    list_of: str = ""
+    /// How far the library is scrolled, where it is going.
+    pub lib_top: f64 = 0.0
+    pub lib_to: f64 = 0.0
+    pub lib_speed: f64 = 0.0
+    lib_of: u64 = 0
+    lib_dir: str = ""
+    pub lib_all: f64 = 0.0
+    pub side_top: f64 = 0.0
+    side_of: str = ""
+    pub hello: str = "Hello"
+    tip_of: str = ""
+    tip_since: u64 = 0
+    tip_last: u64 = 0
+    heard: str = ""
+    heard_bad: bool = false
+    heard_by: f64 = 0.0
+    heard_at: u64 = 0
+    /// How large pages were a moment ago, and since when they are as large as now.
+    zoom_was: f64 = 0.0
+    zoom_at: u64 = 0
+    /// Marks that were moved, until the page has them where they are now.
+    trail: Vec<(u64, u64, leaf.Mark)> = []
+    /// Where the picture of the studio is, and how large one of its pixels.
+    pub canvas: tensei.Box4 = tensei.Box4 {}
+    pub canvas_k: f64 = 1.0
+    pub pad_at: tensei.Box4 = tensei.Box4 {}
+}
+
+fn box(x: f64, y: f64, w: f64, h: f64) -> tensei.Box4 { tensei.box(x, y, w, h) }
+
+/// Takes in a picture that a worker made.
+pub fn Face.take_pic(mut f: Face, mut sh: ui.Window, slot: u64, stamp: u64, pic: Option<image.Image>) needs { ui.WindowHost } {
+    let marks: u64 = 0
+    let next: Vec<(u64, u64, u64)> = []
+    let known = false
+    // What was asked for before this one is old by now, and not looked at any more when it comes.
+    for (a, b, n) in f.asked { if a == slot && b == stamp && !known { marks = n; known = true } else if a != slot || known { next.push((a, b, n)) } }
+    if !known { return }
+    f.asked = move next
+    for i in 0..f.tex.len() { if f.tex[i].slot == slot {
+        if pic is .Some(p) { f.tex[i].id = if f.tex[i].w > 0.0 { sh.replace_image(f.tex[i].id, p.pixels, p.w.to_u64(), p.h.to_u64()) } else { sh.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64()) }; f.tex[i].w = p.w.to_f64(); f.tex[i].h = p.h.to_f64() }
+        f.tex[i].stamp = stamp
+        f.tex[i].marks = marks
+        f.s.rev += 1
+        return
+    } }
+    let one = Tex { slot, id: ui.ImageId.none(), w: 0.0, h: 0.0, last: f.turns, born: f.now, stamp, marks }
+    if pic is .Some(p) { one.id = sh.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64()); one.w = p.w.to_f64(); one.h = p.h.to_f64() }
+    f.tex.push(one)
+    f.make_room(mut sh, SPARE)
+    f.s.rev += 1
+}
+pub fn Face.asked_for(f: Face, slot: u64, stamp: u64) -> bool { for (a, b, _) in f.asked { if a == slot && b == stamp { return true } }; false }
+fn Face.tex_at(f: Face, slot: u64) -> Option<u64> { for i in 0..f.tex.len() { if f.tex[i].slot == slot { return .Some(i) } }; .None }
+
+/// A picture that takes a while is asked for once.
+fn Face.want(mut f: Face, slot: u64, stamp: u64, marks: u64, move j: tensei.Job) {
+    if f.asked_for(slot, stamp) { return }
+    for (a, b, _, _) in f.wants { if a == slot && b == stamp { return } }
+    f.wants.push((slot, stamp, marks, j))
+}
+
+// ---------------------------------------------------------------- what is where
+
+pub fn Face.glassy(f: Face) -> bool { f.s.set.glass && !f.still }
+pub fn Face.libraried(f: Face) -> bool { !f.s.reading() && !(f.s.base() is .Studio) }
+/// Whether there are bars at the top and the foot.
+pub fn Face.barred(f: Face) -> bool { !(f.s.present || f.s.calm && !(f.s.base() is .Edit | .Select | .Snip | .Grid)) }
+pub fn Face.carded(f: Face) -> bool { f.s.over() || f.s.info && f.s.reading() || !f.s.meaning.is_empty() }
+pub fn Face.bar_tint(f: Face) -> u32 { let th = f.th(); tensei.mix(th.ground, th.panel, 0.55) }
+fn Face.bar(f: Face) -> Fill { Fill { tint: f.bar_tint(), alpha: if f.glassy() { 0.5 } else { 1.0 } } }
+fn Face.side_wide(f: Face) -> f64 { if f.s.beside is .Some(_) && f.s.reading() && !f.s.present && !(f.s.base() is .Grid) { std.f64.min(SIDE, f.w * 0.45) } else { 0.0 } }
+
+/// Gives the session the room there is for pages.
+pub fn Face.fit(mut f: Face) {
+    let top = if f.barred() { HEAD } else { 0.0 }
+    let low = if f.barred() { FOOT } else { 0.0 }
+    let x = f.side_wide()
+    f.s.room = box(x, top, std.f64.max(f.w - x, 60.0), std.f64.max(f.h - top - low, 60.0))
+    f.s.fit()
+}
+
+/// The first that is in the way.
+pub fn Face.lay(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac } {
+    f.pieces.clear()
+    f.zones.clear()
+    f.wants.clear()
+    f.more = false
+    f.turns += 1
+    f.layer = 0
+    f.clip = .None
+    f.fit()
+    match f.s.base() {
+        .Welcome => { f.welcome(mut sh); f.notice(mut sh); return }
+        .Home => f.home(mut sh)
+        .Shelf => f.library(mut sh)
+        .Studio => f.studio(mut sh)
+        .Grid => { f.ground(); f.grid(mut sh); f.layer = BARS; f.foot(mut sh); f.head(mut sh) }
+        _ => {
+            f.ground()
+            f.panes(mut sh)
+            f.layer = BARS
+            if f.side_wide() > 0.0 { f.side(mut sh) }
+            if f.barred() { f.foot(mut sh); f.head(mut sh) }
+        }
+    }
+    f.layer = CARDS
+    if f.s.present && f.s.dark { f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: 0 }) }
+    if f.s.info && f.s.reading() && !f.s.over() { f.about(mut sh) }
+    match f.s.mode {
+        .Menu => if f.s.rack is .Themes { f.gallery(mut sh) } else { f.column(mut sh) }
+        .Settings => f.settings(mut sh)
+        .Rename => f.naming(mut sh)
+        .Search => f.search(mut sh)
+        .Export => f.exporting(mut sh)
+        .Help => f.help(mut sh)
+        .Sure => f.sure(mut sh)
+        .Note => f.writing(mut sh)
+        .Password => f.password(mut sh)
+        .Sign => f.signing(mut sh)
+        _ => ()
+    }
+    if !f.s.meaning.is_empty() { f.means(mut sh) }
+    f.notice(mut sh)
+}
+
+fn Face.ground(mut f: Face) {
+    let th = f.th()
+    let g = if f.s.present { 0x000000 } else { tensei.mix(th.ground, if th.light { th.text } else { 0x000000 }, if th.light { 0.045 } else { 0.22 }) }
+    f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: g, alpha: if f.glassy() && !f.s.present { 0.42 } else { 1.0 } })
+}
+
+// ---------------------------------------------------------------- pages
+
+/// What stands for page `i` of a file on the graphics card. The same page twice is two of them.
+fn slot_of(d: tensei.Doc, i: u64, small: bool) -> u64 {
+    let s = d.sheets[i].clone()
+    let twin: u64 = 0
+    if d.undo_deep() > 0 { for k in 0..i { if d.sheets[k].page == s.page && d.sheets[k].file == s.file { twin += 1 } } }
+    std.hash.xxh64("${d.id} ${s.file} ${s.page} $twin $small", 11)
+}
+
+fn Face.panes(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac } {
+    let th = f.th()
+    for n in 0..f.s.views.len() {
+        let at = f.s.pane_box(f.s.views[n].pane)
+        let mine = f.s.views[n].pane == f.s.focus
+        let whole = f.s.views.len() == 1
+        f.clip = .Some(at)
+        if f.s.doc_no(f.s.views[n].doc) is .Some(d) {
+            if f.s.docs[d].ready && f.s.views[n].pages.len() == f.s.docs[d].len() { f.pages(mut sh, n, d, at, mine) }
+            else { f.clip = .None; f.waiting(mut sh, d, at) }
+        }
+        f.clip = .None
+        if !whole {
+            // A fine line between them, and one of colour where the keys go.
+            let edge = tensei.mix(th.ground, th.text, 0.16)
+            if at.x > f.s.room.x + 1.0 { f.fill(box(at.x - 1.0, at.y, 1.0, at.h), Fill { tint: edge }) }
+            if at.y > f.s.room.y + 1.0 { f.fill(box(at.x, at.y - 1.0, at.w, 1.0), Fill { tint: edge }) }
+            if mine { f.fill(box(at.x, at.y, at.w, 2.0), Fill { tint: th.accent }) }
+        }
+    }
+}
+
+fn Face.waiting(mut f: Face, mut sh: ui.Window, d: u64, at: tensei.Box4) needs { ui.WindowHost } {
+    let th = f.th()
+    let cx = at.x + at.w * 0.5
+    let cy = at.y + at.h * 0.45
+    if f.s.docs[d].bad { f.words_mid(sh, cx, cy, at.w - 40.0, "This file can’t be read", 26.0, SHOW, th.strong); f.words_mid(sh, cx, cy + 32.0, at.w - 40.0, f.s.docs[d].name, 13.0, SANS, th.muted) }
+    else if f.s.docs[d].locked { f.icon(mut sh, "lock", box(cx - 20.0, cy - 20.0, 40.0, 40.0), th.muted) }
+    else { let w = std.f64.min(at.w * 0.6, 560.0); f.fill(box(cx - w * 0.5, at.y + 22.0, w, at.h), Fill { tint: tensei.mix(th.panel, th.text, 0.04), corner: 2.0 }) }
+}
+
+/// The colours a page is drawn in: its own, or the theme's.
+fn Face.look(f: Face) -> leaf.Look { let th = f.th(); if f.s.set.tint && !f.s.present { leaf.Look { tint: true, paper: if th.light { th.panel } else { tensei.mix(th.ground, th.panel, 0.6) }, ink: th.strong } } else { leaf.Look {} } }
+
+fn Face.pages(mut f: Face, mut sh: ui.Window, n: u64, d: u64, at: tensei.Box4, mine: bool) needs { ui.WindowHost, leaf.Mac } {
+    let th = f.th()
+    let zoom = f.s.views[n].zoom
+    if mine && zoom != f.zoom_was { f.zoom_was = zoom; f.zoom_at = f.now }
+    // While it grows under two fingers the old picture is good enough.
+    let calm = f.still || f.now > f.zoom_at + 90_000_000
+    if !calm { f.more = true }
+    let paper = if f.s.set.tint && !f.s.present { f.look().paper } else { 0xffffff }
+    let sel = f.s.sel is .Some(_) && mine
+    for (i, b) in f.s.views[n].seen(0.0) {
+        let p = box(at.x + b.x, at.y + b.y, b.w, b.h)
+        if !f.s.present { f.fill(p, Fill { tint: paper, lift: 0.22 }) } else { f.fill(p, Fill { tint: paper }) }
+        f.page_pic(mut sh, n, d, i, p, at, calm, true)
+        f.over_page(mut sh, n, d, i, p, mine, sel)
+    }
+    if !calm { return }
+    // Those that are next, before anybody asks.
+    let near = f.s.views[n].h
+    for (i, b) in f.s.views[n].seen(near * 1.2) {
+        let p = box(at.x + b.x, at.y + b.y, b.w, b.h)
+        if p.meet(at).h <= 0.0 { f.page_pic(mut sh, n, d, i, p, at, true, false) }
+    }
+    if f.s.views[n].flow is .One { let k = f.s.views[n].at; for q in [k + 1, k + 2, k - std.num.min(k, 1)] { if q < f.s.docs[d].len() && q != k { let b = f.s.views[n].pages[q]; f.page_pic(mut sh, n, d, q, box(at.x, at.y, b.w, b.h), at, true, false) } } }
+}
+
+/// The mark that is being worked on is drawn apart from its page, so that it moves at once.
+fn Face.apart(f: Face, d: u64, i: u64) -> Option<u64> {
+    if !(f.s.base() is .Edit) { return .None }
+    if f.s.di() is .Some(q) { if q != d { return .None } }
+    let .Some((p, k)) = f.s.picked else { return .None }
+    if p != i || k >= f.s.docs[d].sheets[i].marks.len() { return .None }
+    if f.s.docs[d].sheets[i].marks[k].sort is .Glow { .None } else { .Some(k) }
+}
+
+/// Page `i` as a picture at `p`: what there is of it is shown, and what is missing asked for.
+fn Face.page_pic(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: tensei.Box4, room: tensei.Box4, calm: bool, show: bool) needs { ui.WindowHost, leaf.Mac } {
+    let g = f.s.docs[d].geo(i)
+    let part = f.s.views[n].part
+    let sheet = f.s.docs[d].sheets[i].clone()
+    let apart = f.apart(d, i)
+    let marks = sheet.marks.len()
+    if apart is .Some(k) { let _ = sheet.marks.try_remove(k) }
+    let sign = tensei.sign_of(sheet)
+    let look = f.look()
+    let k = f.s.views[n].zoom * f.scale
+    let (w, h) = (std.f64.max((p.w * f.scale).round(), 1.0), std.f64.max((p.h * f.scale).round(), 1.0))
+    // A page that is far larger than the screen is drawn a little coarser, and what is seen of it finely on top.
+    let most = 9.0e6
+    let less = if w * h > most { std.f64.min((most * 0.35 / (w * h)).sqrt(), 1.0) } else { 1.0 }
+    let kind = std.hash.xxh64("$sign ${look.tint} ${look.paper} ${look.ink} ${g.turn} ${part[0]} ${part[1]} ${part[2]} ${part[3]} ${apart is .Some(_)}", 5)
+    let (pw, ph) = g.size()
+    let slot = slot_of(f.s.docs[d], i, false)
+    let bw = std.f64.max((w * less).round(), 1.0).to_u64()
+    let bh = std.f64.max((h * less).round(), 1.0).to_u64()
+    let stamp = std.hash.xxh64("$bw $bh", kind)
+    let have = f.tex_at(slot)
+    let fresh = if have is .Some(t) { f.tex[t].stamp == stamp } else { false }
+    if !fresh && (calm || have is .None) {
+        let one = leaf.Look { k: k * less, x: part[0] * pw * k * less, y: part[1] * ph * k * less, w: bw, h: bh, ..look }
+        f.want(slot, stamp, marks, .Page { slot, stamp, file: f.s.docs[d].file(i), sheet: sheet.clone(), geo: g, look: one })
+    }
+    if have is .Some(t) {
+        f.tex[t].last = f.turns
+        if show && f.tex[t].w > 0.0 { f.pic(t, p, 1.0) }
+    } else if show {
+        // The small picture of it, when there is one, says more than nothing.
+        if f.tex_at(slot_of(f.s.docs[d], i, true)) is .Some(t) { if f.tex[t].w > 0.0 { f.tex[t].last = f.turns; f.pic(t, p, 1.0) } }
+    }
+    if less < 1.0 && show {
+        let seen = p.meet(room)
+        if seen.w > 2.0 && seen.h > 2.0 {
+            // A little more than is seen, in steps, so that small moves need nothing new.
+            let each = 160.0
+            let x0 = std.f64.max(((seen.x - p.x) / each).floor() * each, 0.0)
+            let y0 = std.f64.max(((seen.y - p.y) / each).floor() * each, 0.0)
+            let x1 = std.f64.min(((seen.x + seen.w - p.x) / each).ceil() * each, p.w)
+            let y1 = std.f64.min(((seen.y + seen.h - p.y) / each).ceil() * each, p.h)
+            let fine = std.hash.xxh64("fine $x0 $y0 $x1 $y1 $w $h", kind)
+            let fs = std.hash.xxh64("fine ${f.s.views[n].pane}", slot)
+            let at = f.tex_at(fs)
+            let there = if at is .Some(t) { f.tex[t].stamp == fine } else { false }
+            if there { if at is .Some(t) { f.tex[t].last = f.turns; f.pic(t, box(p.x + x0, p.y + y0, x1 - x0, y1 - y0), 1.0) } }
+            else if calm {
+                let one = leaf.Look { k, x: part[0] * pw * k + (x0 * f.scale).round(), y: part[1] * ph * k + (y0 * f.scale).round(), w: std.num.max(((x1 - x0) * f.scale).round().to_u64(), 1), h: std.num.max(((y1 - y0) * f.scale).round().to_u64(), 1), ..look }
+                f.want(fs, fine, marks, .Page { slot: fs, stamp: fine, file: f.s.docs[d].file(i), sheet: sheet.clone(), geo: g, look: one })
+            }
+        }
+    }
+    if !show { return }
+    // Marks the picture doesn't have yet, and the one that is being worked on.
+    let extra: Vec<leaf.Mark> = []
+    let all = f.s.docs[d].sheets[i].marks.clone()
+    if apart is .Some(q) {
+        extra.push(all[q].clone())
+        let next: Vec<(u64, u64, leaf.Mark)> = []
+        for (a, b, m) in f.trail { if a != slot { next.push((a, b, m.clone())) } }
+        next.push((slot, q, all[q].clone()))
+        f.trail = move next
+    } else if !fresh { for (a, b, _) in f.trail.clone() { if a == slot && b < all.len() { extra.push(all[b].clone()) } } } else { let next: Vec<(u64, u64, leaf.Mark)> = []; for (a, b, m) in f.trail { if a != slot { next.push((a, b, m.clone())) } }; f.trail = move next }
+    if !fresh { if have is .Some(t) { for q in f.tex[t].marks..std.num.max(all.len(), f.tex[t].marks) { let twice = if apart is .Some(o) { o == q } else { false }; if !twice { extra.push(all[q].clone()) } } } }
+    if f.s.draft is .Some((q, m)) { if q == i { if f.s.di() is .Some(o) { if o == d { extra.push(m.clone()) } } } }
+    for e in 0..extra.len() { f.sketch(mut sh, n, d, i, extra[e], p, room, e) }
+}
+
+/// One mark by itself, over its page.
+fn Face.sketch(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, m: leaf.Mark, p: tensei.Box4, room: tensei.Box4, nth: u64) needs { ui.WindowHost, leaf.Mac } {
+    let g = f.s.docs[d].geo(i)
+    let part = f.s.views[n].part
+    let (pw, ph) = g.size()
+    let zoom = f.s.views[n].zoom
+    let a = g.seen_area(m.bounds().grow(m.size * 2.0 + 3.0))
+    let r = box(p.x + (a.x - part[0] * pw) * zoom, p.y + (a.y - part[1] * ph) * zoom, a.w * zoom, a.h * zoom).meet(room)
+    if r.w < 1.0 || r.h < 1.0 { return }
+    let k = zoom * f.scale
+    let x = ((r.x - p.x) * f.scale).floor()
+    let y = ((r.y - p.y) * f.scale).floor()
+    let w = std.num.max((r.w * f.scale).ceil().to_u64() + 1, 1)
+    let h = std.num.max((r.h * f.scale).ceil().to_u64() + 1, 1)
+    let look = leaf.Look { k, x: part[0] * pw * k + x, y: part[1] * ph * k + y, w, h }
+    let sign = tensei.sign_of(leaf.Sheet { marks: [m.clone()] })
+    let long = if m.lines.len() > 0 { m.lines[0].len() } else { 0 }
+    let stamp = std.hash.xxh64("$sign $long $x $y $w $h $k", 3)
+    let dark = f.s.set.tint && !f.th().light
+    let slot = 900 + nth + i % 50 * 20
+    let t = f.held_as(slot, stamp) ?? f.hold(mut sh, slot, stamp, leaf.sketch([m.clone()], g, look, dark))
+    f.pic(t, box(p.x + x / f.scale, p.y + y / f.scale, w.to_f64() / f.scale, h.to_f64() / f.scale), 1.0)
+}
+
+fn Face.pic(mut f: Face, t: u64, at: tensei.Box4, alpha: f64) { f.pieces.push(Piece { at, kind: .Pic { id: f.tex[t].id, corner: 0.0, alpha, w: 0.0, h: 0.0 }, layer: f.layer, clip: f.clip }) }
+
+/// What lies on a page and isn't part of it: words that are chosen or were found, letters to go by, frames round things.
+fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: tensei.Box4, mine: bool, sel: bool) needs { ui.WindowHost } {
+    let th = f.th()
+    let at = f.s.pane_box(f.s.views[n].pane)
+    let dark = f.s.set.tint && !th.light
+    if f.s.docs[d].leaf_at(i) is .Some(l) {
+        if f.s.hits.len() > 0 && f.s.find_doc == f.s.docs[d].id {
+            // They are in the order of the pages.
+            let lo: u64 = 0
+            let hi = f.s.hits.len()
+            while lo < hi { let m = (lo + hi) / 2; if f.s.hits[m].page < i { lo = m + 1 } else { hi = m } }
+            while lo < f.s.hits.len() {
+                let q = f.s.hits[lo]
+                if q.page != i { break }
+                let on = lo == f.s.hit && mine
+                for a in f.s.docs[d].leaves[l].text.strips(q.a, q.b) {
+                    let r = f.s.views[n].room_of(f.s.docs[d], i, a)
+                    let c = box(at.x + r.x - 1.5, at.y + r.y - 1.0, r.w + 3.0, r.h + 2.0)
+                    if on { f.fill(c, Fill { tint: th.accent, alpha: 0.28, corner: 3.0, edge: .Some(th.accent), edge_w: 1.5 }) } else { f.fill(c, Fill { tint: 0xffc93c, alpha: if dark { 0.26 } else { 0.34 }, corner: 3.0 }) }
+                }
+                lo += 1
+            }
+        }
+        if sel { if f.s.chosen_on(d, i) is .Some((a, b)) {
+            for q in f.s.docs[d].leaves[l].text.strips(a, b) { let r = f.s.views[n].room_of(f.s.docs[d], i, q); f.fill(box(at.x + r.x - 0.5, at.y + r.y - 0.5, r.w + 1.0, r.h + 1.0), Fill { tint: if tensei.pale(th.accent) && !dark { tensei.mix(th.accent, 0x000000, 0.15) } else { th.accent }, alpha: 0.3, corner: 1.5 }) }
+            // Where the choice grows from: a caret at its moving end.
+            if f.s.sel is .Some(q) { if q.to.page == i && q.to.i < f.s.docs[d].leaves[l].text.boxes.len() { let c = f.s.docs[d].leaves[l].text.boxes[q.to.i]; if c.w > 0.0 { let r = f.s.views[n].room_of(f.s.docs[d], i, c); let back = q.lo() == q.to && q.from != q.to; f.fill(box(at.x + (if back { r.x - 1.5 } else { r.x + r.w - 0.5 }), at.y + r.y - 1.0, 2.0, r.h + 2.0), Fill { tint: th.accent, corner: 1.0 }) } } }
+        } }
+        if mine { if f.s.field_at is .Some((q, k)) { if q == i { for w in f.s.docs[d].leaves[l].text.fields { if w.at == k { let r = f.s.views[n].room_of(f.s.docs[d], i, w.place); f.fill(box(at.x + r.x - 2.0, at.y + r.y - 2.0, r.w + 4.0, r.h + 4.0), Fill { alpha: 0.0, corner: 4.0, edge: .Some(th.accent), edge_w: 2.0 }) } } } } }
+    }
+    if !mine { return }
+    if f.s.base() is .Edit { if f.s.picked is .Some((q, k)) { if q == i && k < f.s.docs[d].sheets[i].marks.len() {
+        let r = f.s.views[n].room_of(f.s.docs[d], i, f.s.docs[d].sheets[i].marks[k].bounds())
+        f.fill(box(at.x + r.x - 6.0, at.y + r.y - 6.0, r.w + 12.0, r.h + 12.0), Fill { tint: th.accent, alpha: 0.05, corner: 6.0, edge: .Some(th.accent), edge_w: 1.25, edge_alpha: 0.8 })
+    } } }
+    if f.s.mode is .Hints {
+        let typed = f.s.line.text.clone()
+        for q in f.s.hints.clone() {
+            if q.page != i || !q.word.starts_with(typed) { continue }
+            let r = f.s.views[n].room_of(f.s.docs[d], i, q.at)
+            f.fill(box(at.x + r.x - 1.0, at.y + r.y - 1.0, r.w + 2.0, r.h + 2.0), Fill { tint: th.accent, alpha: 0.13, corner: 3.0 })
+            let w = wide(sh, q.word, 11.5, MONO) + 10.0
+            let c = box(tensei.clampf(at.x + r.x - w + 5.0, at.x + 3.0, at.x + at.w - w - 3.0), at.y + r.y - 7.0, w, 17.0)
+            f.fill(c, Fill { tint: th.accent, corner: 5.0, lift: 0.15 })
+            let _ = f.words(sh, c.x + 5.0, c.y + 8.5, w, q.word, 11.5, MONO, ink_on(th.accent))
+        }
+    }
+    if f.s.base() is .Snip { if f.s.snip is .Some((q, a)) { if q == i {
+        let part = f.s.views[n].part
+        let (pw, ph) = f.s.docs[d].geo(i).size()
+        let z = f.s.views[n].zoom
+        let r = box(p.x + (a.x - part[0] * pw) * z, p.y + (a.y - part[1] * ph) * z, a.w * z, a.h * z)
+        let c = Fill { tint: 0x05060a, alpha: 0.46 }
+        f.fill(box(at.x, at.y, at.w, std.f64.max(r.y - at.y, 0.0)), c)
+        f.fill(box(at.x, r.y + r.h, at.w, std.f64.max(at.y + at.h - r.y - r.h, 0.0)), c)
+        f.fill(box(at.x, r.y, std.f64.max(r.x - at.x, 0.0), r.h), c)
+        f.fill(box(r.x + r.w, r.y, std.f64.max(at.x + at.w - r.x - r.w, 0.0), r.h), c)
+        f.fill(r.grow(1.0), Fill { alpha: 0.0, edge: .Some(th.accent), edge_w: 1.5, corner: 1.0 })
+        for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)] { f.fill(box(x - 4.0, y - 4.0, 8.0, 8.0), Fill { tint: 0xffffff, corner: 4.0, edge: .Some(th.accent), edge_w: 1.5 }) }
+        if r.w > 90.0 {
+            let t = "${a.w.round().to_u64()} × ${a.h.round().to_u64()}"
+            let w = wide(sh, t, 11.0, MEDIUM) + 14.0
+            let y = if r.y > at.y + 30.0 { r.y - 27.0 } else { r.y + 8.0 }
+            f.fill(box(r.x, y, w, 20.0), Fill { tint: 0x0b0c10, alpha: 0.8, corner: 6.0 })
+            let _ = f.words(sh, r.x + 7.0, y + 10.0, w, t, 11.0, MEDIUM, 0xffffff)
+        }
+    } } }
+}
+
+// ---------------------------------------------------------------- the bars
+
+fn Face.go(mut f: Face, mut sh: ui.Window, x: f64, i: u64) needs { ui.WindowHost } {
+    let t = GOES[i].clone()
+    let b = box(x, (HEAD - 28.0) * 0.5, 30.0, 28.0)
+    if f.button_icon(mut sh, b, t.icon, i == 3 && f.s.info, .Go(i)) { f.tip(sh, b.x + 15.0, HEAD + 4.0, t.name, t.key) }
+}
+
+/// The bar at the top: where you are at the left, where you can go at the right.
+fn Face.head(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    let on = f.bar_tint()
+    let lib = f.s.base() is .Shelf
+    let home = f.s.base() is .Home
+    let mid = HEAD * 0.5
+    if !home { f.zone(box(0.0, 0.0, f.w, HEAD), .Edge); f.fill(box(0.0, 0.0, f.w, HEAD), f.bar()); f.fill(box(0.0, HEAD - 1.0, f.w, 1.0), Fill { tint: tensei.mix(on, th.text, 0.09) }) }
+    let right = f.w - 8.0
+    let goes: Vec<u64> = if home { [4, 2] } else if lib { [4, 2, 5, 1] } else if f.s.base() is .Studio { [] } else { [4, 3, 2, 1] }
+    for i in goes { if f.w > 560.0 || i == 4 || i == 1 { right -= 30.0; f.go(mut sh, right, i); right -= 2.0 } }
+    if home { return }
+    if lib {
+        if f.w > 560.0 {
+            right -= 74.0
+            let all = box(right, mid - 14.0, 62.0, 28.0)
+            let at = if f.s.set.compact { 1.0 } else { 0.0 }
+            f.fill(all, Fill { tint: tensei.mix(on, th.text, 0.06), corner: 8.0 })
+            f.slide_fill("kind", box(all.x + 2.0 + 29.0 * at, all.y + 2.0, 29.0, 24.0), Fill { tint: tensei.mix(on, th.text, 0.14), corner: 6.0 })
+            for k in 0..2u64 {
+                let b = box(all.x + 2.0 + 29.0 * k.to_f64(), all.y + 2.0, 29.0, 24.0)
+                let over = f.hover(b)
+                f.icon(mut sh, if k == 0 { "sheet" } else { "details" }, box(b.x + 7.0, b.y + 4.5, 15.0, 15.0), if over || f.s.set.compact == (k == 1) { th.strong } else { tensei.mix(on, th.text, 0.6) })
+                f.zone(b, .Lay(k))
+                if over { f.tip(sh, b.x + 14.0, HEAD + 4.0, if k == 0 { "Tiles" } else { "A list" }, "c") }
+            }
+            right -= 38.0
+            let b = box(right, (HEAD - 28.0) * 0.5, 30.0, 28.0)
+            if f.button_icon(mut sh, b, "sort", f.s.shelf.order != "name", .Key('O')) { f.tip(sh, b.x + 15.0, HEAD + 4.0, "Sorted by ${f.s.shelf.order}", "O") }
+        }
+        right -= 14.0
+        let n = f.s.shelf.shown.len()
+        let t = if n == 0 { "No PDFs" } else if n == 1 { "1 PDF" } else { "$n PDFs" }
+        if !f.s.shelf.sift.is_empty() { t = "$n with “${f.s.shelf.sift}”" }
+        let picked: u64 = 0
+        for q in f.s.shelf.all { if q.picked { picked += 1 } }
+        if picked > 0 { t = "$t, $picked chosen" }
+        let x = f.lead
+        let (name, q) = cut_name(sh, tensei.name_of(f.s.shelf.dir), right - x - 120.0, 13.0, BOLD)
+        x += f.words(sh, x, mid, q + 2.0, name, 13.0, BOLD, th.strong)
+        let _ = f.words(sh, x + 11.0, mid, right - x - 11.0, t, 12.0, SANS, tensei.mix(on, th.text, 0.6))
+        return
+    }
+    right -= 14.0
+    let x = f.lead
+    if f.s.base() is .Studio {
+        let _ = f.words(sh, x, mid, right - x, "A part of a page", 13.0, BOLD, th.strong)
+        return
+    }
+    f.go(mut sh, x, 0)
+    x += 38.0
+    let .Some(d) = f.s.di() else { return }
+    let path = f.s.docs[d].path.clone()
+    let folder = tensei.name_of(tensei.folder_of(path))
+    let at = f.s.docs.len()
+    let of = if at > 1 { "${d + 1} of $at open" } else { "" }
+    let on2 = wide(sh, of, 12.0, SANS)
+    let room = right - x - on2 - 26.0
+    let fw = std.f64.min(wide(sh, folder, 13.0, SANS), 180.0)
+    if room > fw + 170.0 {
+        let b = box(x - 5.0, mid - 12.0, fw + 10.0, 24.0)
+        let over = f.hover(b)
+        f.zone(b, .Go(0))
+        x += f.words(sh, x, mid, fw + 2.0, folder, 13.0, SANS, if over { th.strong } else { tensei.mix(on, th.text, 0.74) })
+        x += 8.0 + f.words(sh, x + 8.0, mid, 10.0, "/", 13.0, SANS, tensei.mix(on, th.text, 0.38)) + 8.0
+        room -= fw + 22.0
+    }
+    let (t, q) = cut_name(sh, tensei.bare(f.s.docs[d].name), room, 13.0, BOLD)
+    x += f.words(sh, x, mid, q + 2.0, t, 13.0, BOLD, th.strong)
+    if f.s.docs[d].dirty { f.fill(box(x + 8.0, mid - 3.0, 6.0, 6.0), Fill { tint: th.accent, corner: 3.0 }); x += 14.0 }
+    let _ = f.words(sh, x + 11.0, mid, std.f64.max(right + 10.0 - x, 0.0), of, 12.0, SANS, tensei.mix(on, th.text, 0.6))
+}
+
+fn Face.tools(f: Face) -> Vec<Tool> { match f.s.base() { .Select => CHOOSING[..].to_vec(), .Edit => MARKING[..].to_vec(), .Grid => SORTING[..].to_vec(), .Snip => TAKING[..].to_vec(), .Studio => DRESSING[..].to_vec(), _ => READING[..].to_vec() } }
+pub fn Face.tool(f: Face, i: u64) -> str { let all = f.tools(); if i < all.len() { all[i].does.clone() } else { "" } }
+
+fn Face.lit(f: Face, t: Tool) -> bool {
+    let s = f.s.clone_marks()
+    match f.s.base() {
+        .Edit => match t.icon { "pen" => s.0 is .Some(.Pen), "arrow" => s.0 is .Some(.Arrow), "frame" => s.0 is .Some(.Frame), "text" => s.0 is .Some(.Text), "hide" => s.0 is .Some(.Hide), _ => false }
+        .Studio => match t.icon { "arrow" => s.1 is .Arrow, "pen" => s.1 is .Pen, "frame" => s.1 is .Frame, "glow" => s.1 is .Glow, "text" => s.1 is .Text, "smear" => s.1 is .Smear, _ => false }
+        .Read | .Side => match t.icon { "list" => f.s.beside is .Some(.Chapters), "note" => f.s.beside is .Some(.Notes), _ => false }
+        _ => false
+    }
+}
+
+/// The bar at the foot: the page at the left, what there is to do in the middle, how large it is at the right.
+fn Face.foot(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    let on = f.bar_tint()
+    let y = f.h - FOOT
+    let mid = y + FOOT * 0.5
+    f.zone(box(0.0, y, f.w, FOOT), .Edge)
+    f.fill(box(0.0, y, f.w, FOOT), f.bar())
+    f.fill(box(0.0, y, f.w, 1.0), Fill { tint: tensei.mix(on, th.text, 0.09) })
+    let studio = f.s.base() is .Studio
+    let all = f.tools()
+    let wide_ = 0.0f64
+    for t in all { wide_ += 34.0; if t.gap { wide_ += 14.0 } }
+    // Colours to choose from stand beside the tools they are for.
+    let hues: u64 = match f.s.base() { .Edit | .Studio => 8, .Select => 6, _ => 0 }
+    let more = if hues > 0 { hues.to_f64() * 20.0 + 14.0 } else { 0.0 }
+    let x = ((f.w - wide_ - more) * 0.5).round()
+    let from = x
+    for i in 0..all.len() {
+        let t = all[i].clone()
+        if t.gap { f.fill(box(x + 6.0, mid - 8.0, 1.0, 16.0), Fill { tint: tensei.mix(on, th.text, 0.16) }); x += 14.0 }
+        let b = box(x + 1.0, mid - 15.0, 32.0, 30.0)
+        if f.button_icon(mut sh, b, t.icon, f.lit(t), .Tool(i)) { f.tip(sh, b.x + 16.0, y - 34.0, t.name, t.key) }
+        x += 34.0
+    }
+    if hues > 0 {
+        x += 14.0
+        let now = f.hue_now()
+        for h in 0..hues {
+            let c = tensei.HUES[h]
+            let b = box(x, mid - 10.0, 20.0, 20.0)
+            let is = h == now
+            if is { f.fill(box(x + 1.0, mid - 9.0, 18.0, 18.0), Fill { alpha: 0.0, corner: 9.0, edge: .Some(th.strong), edge_w: 1.5 }) }
+            let over = f.hover(b)
+            let r = if is { 5.0 } else if over { 7.0 } else { 6.0 }
+            f.fill(box(x + 10.0 - r, mid - r, r * 2.0, r * 2.0), Fill { tint: c, corner: r, edge: .Some(tensei.mix(c, th.text, 0.3)) })
+            f.zone(b, .Hue(h))
+            if over { f.tip(sh, x + 10.0, y - 34.0, tensei.HUE_NAMES[h], if f.s.base() is .Select { "Tab" } else { "${h + 1}" }) }
+            x += 20.0
+        }
+    }
+    if studio {
+        let d = f.s.studio.pic.clone()
+        if d is .Some(p) { let _ = f.words(sh, 16.0, mid, from - 30.0, "${p.w} × ${p.h}", 12.0, SANS, tensei.mix(on, th.text, 0.7)) }
+        let _ = f.words_end(sh, f.w - 16.0, mid, f.w - x - 30.0, "${tensei.GROUNDS[f.s.studio.back].name}, ${tensei.PIC_KINDS[f.s.studio.kind].upper()}", 12.0, SANS, tensei.mix(on, th.text, 0.7))
+        return
+    }
+    let .Some((v, d)) = f.s.here() else { return }
+    let n = f.s.docs[d].len()
+    let p = if f.s.base() is .Grid { f.s.grid } else { f.s.page() }
+    // How far one is, along the edge of the bar.
+    if n > 1 { f.slide_fill("far", box(0.0, y - 1.0, std.f64.max(f.w * (p + 1).to_f64() / n.to_f64(), 4.0), 2.0), Fill { tint: th.accent, corner: 1.0 }) }
+    let lx = 16.0
+    if f.s.base() is .Grid && f.s.chosen.len() > 0 { lx = f.pill(sh, lx, mid, "${f.s.chosen.len()} chosen", true) + 12.0 }
+    lx += f.words(sh, lx, mid, 90.0, "${p + 1}", 13.0, BOLD, th.strong)
+    lx += f.words(sh, lx + 5.0, mid, 90.0, "of $n", 12.0, SANS, tensei.mix(on, th.text, 0.6)) + 5.0
+    if f.s.chapter_at(d, p) is .Some(c) { if from - lx > 60.0 { let _ = f.words(sh, lx + 14.0, mid, from - lx - 34.0, f.s.docs[d].facts.chapters[c].name.clone(), 12.0, SANS, tensei.mix(on, th.text, 0.78)) } }
+    let rx = f.w - 16.0
+    if f.s.taping is .Some(c) { let t = "Recording ${std.text.from_scalar(c)}"; let w = wide(sh, t, 11.5, MEDIUM) + 18.0; let _ = f.pill(sh, rx - w, mid, t, true); rx -= w + 12.0 }
+    if f.s.base() is .Grid { return }
+    let z = "${(f.s.views[v].zoom * 100.0).round().to_u64()}%"
+    let b = box(rx - 24.0, mid - 13.0, 26.0, 26.0)
+    if f.button_icon(mut sh, b, "more", false, .Go(10)) { f.tip(sh, b.x + 13.0, y - 34.0, "Larger", "+") }
+    let zw = wide(sh, "100%", 12.0, MEDIUM)
+    f.words_mid(sh, b.x - 6.0 - zw * 0.5, mid, zw + 8.0, z, 12.0, MEDIUM, tensei.mix(on, th.text, 0.86))
+    let c = box(b.x - 12.0 - zw - 26.0, mid - 13.0, 26.0, 26.0)
+    if f.button_icon(mut sh, c, "less", false, .Go(11)) { f.tip(sh, c.x + 13.0, y - 34.0, "Smaller", "-") }
+    let e = box(c.x - 34.0, mid - 14.0, 28.0, 28.0)
+    if e.x > x + 20.0 { let icon = match f.s.views[v].flow { .Long => "long", .Twin => "twin", .One => "page" }; if f.button_icon(mut sh, e, icon, false, .Lay(2)) { f.tip(sh, e.x + 14.0, y - 34.0, "Under, beside, one at a time", "c") } }
+}
+
+/// Which colour is in use.
+fn Face.hue_now(f: Face) -> u64 {
+    if f.s.base() is .Studio { return f.s.studio.hue }
+    if f.s.base() is .Select { return f.s.hue_glow }
+    if f.s.picked is .Some((p, i)) { if f.s.di() is .Some(d) { if p < f.s.docs[d].len() { if i < f.s.docs[d].sheets[p].marks.len() { for h in 0..tensei.HUES.len() { if tensei.HUES[h] == f.s.docs[d].sheets[p].marks[i].tint { return h } } } } } }
+    if f.s.tool is .Some(t) { f.s.hue_of(t) } else { f.s.hue_line }
+}

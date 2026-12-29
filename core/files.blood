@@ -1,0 +1,175 @@
+/// PDFs on this Mac: finding them, and the library, which shows those in one folder.
+namespace tensei
+
+/// One PDF. How many pages it has is known once it has been looked into.
+pub struct Paper { pub path: str, pub name: str, pub size: u64 = 0, pub when: u64 = 0, pub pages: u64 = 0, pub far: u64 = 0, pub picked: bool = false, pub locked: bool = false }
+
+pub struct Shelf { pub dir: str = "", pub all: Vec<Paper> = [], pub shown: Vec<u64> = [], pub at: u64 = 0, pub cols: u64 = 4, pub page: u64 = 3, pub sift: str = "", pub order: str = "name", pub rev: u64 = 0 }
+
+pub fn is_pdf(name: str) -> bool { name.len() > 4 && name[name.floor_char_boundary(name.len() - 4)..].lower() == ".pdf" }
+/// A name without its ending.
+pub fn bare(name: str) -> str { if is_pdf(name) { name[..name.len() - 4].clone() } else { name.clone() } }
+pub fn name_of(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+/// Before or after, with numbers in names counted as numbers.
+pub fn natural(a: str, b: str) -> Ordering {
+    let x = a.lower()
+    let y = b.lower()
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        let c = x.byte(i)
+        let d = y.byte(j)
+        if c >= '0' && c <= '9' && d >= '0' && d <= '9' {
+            let m: u64 = 0
+            let n: u64 = 0
+            while i < x.len() && x.byte(i) >= '0' && x.byte(i) <= '9' { m = m.wrapping_mul(10).wrapping_add((x.byte(i) - '0').to_u64()); i += 1 }
+            while j < y.len() && y.byte(j) >= '0' && y.byte(j) <= '9' { n = n.wrapping_mul(10).wrapping_add((y.byte(j) - '0').to_u64()); j += 1 }
+            if m != n { return m.cmp(n) }
+        } else {
+            if c != d { return c.cmp(d) }
+            i += 1
+            j += 1
+        }
+    }
+    (x.len() - i).cmp(y.len() - j)
+}
+
+fn paper_at(path: str, name: str) -> Paper needs { std.sys.Fs } {
+    let st = (try std.sys.Fs.stat(path)).ok()
+    let one = Paper { path: path.clone(), name: name.clone() }
+    if st is .Some(x) { one.size = x.len; one.when = x.modified.ns.to_u64() / 1_000_000_000 }
+    one
+}
+
+/// Folders the system empties by itself aren't worth remembering.
+pub fn fleeting(path: str) -> bool {
+    for t in ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", "/var/tmp/"] { if path.starts_with(t) { return true } }
+    false
+}
+
+fn skipped(name: str) -> bool {
+    for w in ["Library", "node_modules", "target", "vendor", "__pycache__", "venv"] { if name == w { return true } }
+    for e in [".app", ".bundle", ".photoslibrary", ".tvlibrary", ".fcpbundle", ".framework", ".xcodeproj", ".rtfd", ".pages", ".key", ".numbers"] { if name.ends_with(e) { return true } }
+    name.starts_with(".")
+}
+
+/// Every PDF in some folders, and five deep under them. What programs keep for themselves is left alone.
+pub fn find_papers(roots: [str]) -> Vec<Paper> needs { std.sys.Fs } {
+    let out: Vec<Paper> = []
+    let todo: Vec<(str, u64)> = []
+    for r in roots { todo.push((r.clone(), 0)) }
+    let looked: u64 = 0
+    while todo.try_pop() is .Some((dir, deep)) {
+        looked += 1
+        if looked > 6000 || out.len() >= 8000 { break }
+        let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+        for e in all {
+            if e.kind is .Dir { if deep < 5 && !skipped(e.name) { todo.push((std.path.join(dir, e.name), deep + 1)) } }
+            else if !e.name.starts_with(".") && is_pdf(e.name) { out.push(paper_at(std.path.join(dir, e.name), e.name)) }
+        }
+    }
+    out.sort_by { a, b => b.when.cmp(a.when) }
+    out
+}
+
+/// Looks into a folder. What was known of its files stays known.
+pub fn Shelf.look(mut l: Shelf, dir: str) -> bool needs { std.sys.Fs } {
+    let got = (try std.sys.Fs.list(dir)).ok()
+    let .Some(found) = move got else { return false }
+    let all: Vec<Paper> = []
+    for f in found {
+        if f.name.starts_with(".") || f.kind is .Dir || !is_pdf(f.name) { continue }
+        let one = paper_at(std.path.join(dir, f.name), f.name)
+        for o in l.all { if o.path == one.path { one.picked = o.picked; if o.size == one.size && o.when == one.when { one.pages = o.pages; one.locked = o.locked; one.far = o.far } } }
+        all.push(move one)
+    }
+    l.dir = dir.clone()
+    l.all = move all
+    l.arrange()
+    true
+}
+
+/// Puts what passes the sift in order.
+pub fn Shelf.arrange(mut l: Shelf) {
+    let had = if l.at < l.shown.len() && l.shown[l.at] < l.all.len() { l.all[l.shown[l.at]].path.clone() } else { "" }
+    let out: Vec<u64> = []
+    for i in 0..l.all.len() { if passes(l.all[i], l.sift) { out.push(i) } }
+    let order = l.order.clone()
+    let all = l.all.clone()
+    out.sort_by { i, j =>
+        let a = all[i]
+        let b = all[j]
+        let r: Ordering = match order {
+            "newest" => b.when.cmp(a.when)
+            "size" => b.size.cmp(a.size)
+            "pages" => b.pages.cmp(a.pages)
+            _ => .Equal
+        }
+        if r is .Equal { natural(a.name, b.name) } else { r }
+    }
+    l.shown = move out
+    l.at = 0
+    for i in 0..l.shown.len() { if l.all[l.shown[i]].path == had { l.at = i } }
+    l.rev += 1
+}
+
+pub fn year_of(when: u64) -> u64 { let (y, _, _) = date_of(when); y }
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+pub fn day_of(when: u64) -> str { let (y, m, d) = date_of(when); "$d ${MONTHS[m - 1]} $y" }
+
+/// The year, the month and the day of a second since 1970, counted from the first of March so that a leap day comes last.
+fn date_of(when: u64) -> (u64, u64, u64) {
+    let z = when / 86_400 + 719_468
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// Whether a file is what was typed: words of its name, unread, 2024, >10p, <5mb.
+pub fn passes(f: Paper, sift: str) -> bool {
+    for w in sift.lower().trim().split(" ") {
+        if w.is_empty() { continue }
+        let c = w.byte(0)
+        if (c == '>' || c == '<') && w.len() > 1 {
+            let rest = w[1..].clone()
+            let more = c == '>'
+            if rest.ends_with("p") {
+                let n = std.num.parse_u64(rest[..rest.len() - 1].clone()) ?? 0
+                if n == 0 { continue }
+                if f.pages == 0 || more != (f.pages > n) { return false }
+            } else {
+                let n = read_size(rest) ?? 0
+                if n == 0 { continue }
+                if more != (f.size > n) { return false }
+            }
+            continue
+        }
+        if f.name.lower().contains(w) || w == "unread" && f.far == 0 { continue }
+        if w.len() == 4 && w == "${year_of(f.when)}" { continue }
+        return false
+    }
+    true
+}
+
+pub fn Shelf.here(l: Shelf) -> Option<Paper> { if l.at < l.shown.len() { .Some(l.all[l.shown[l.at]].clone()) } else { .None } }
+/// Those that are chosen, or the one the choice rests on.
+pub fn Shelf.chosen(l: Shelf) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in l.shown { if l.all[i].picked { out.push(l.all[i].path.clone()) } }
+    if out.len() == 0 { if l.here() is .Some(p) { out.push(p.path.clone()) } }
+    out
+}
+
+/// A name nobody has yet: “paper 2.pdf” when there is a “paper.pdf”.
+pub fn free_name(dir: str, stem: str, end: str) -> str needs { std.sys.Fs } {
+    let to = std.path.join(dir, "$stem.$end")
+    for n in 2..2000u64 { if !(std.sys.Fs.exists(to) ?? false) { break }; to = std.path.join(dir, "$stem $n.$end") }
+    to
+}

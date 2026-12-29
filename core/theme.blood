@@ -1,0 +1,91 @@
+/// Colours: Tensei's own, and those of places out of stories, most of them drawn ones. Each has a painting, which is made
+/// here as well: `scene` says of what.
+namespace tensei
+
+pub struct Theme {
+    pub name: str
+    pub id: str
+    /// The story the place is from.
+    pub of: str
+    pub light: bool
+    pub ground: u32
+    pub panel: u32
+    pub strong: u32
+    pub text: u32
+    pub muted: u32
+    pub accent: u32
+    pub warm: u32
+    /// What is painted, and the sky it is under: its top, and where it meets the land.
+    pub scene: Scene
+    pub high: u32
+    pub low: u32
+}
+
+@derive(Copy, Eq)
+pub enum Scene { Gate, Sword, Leaf, Sea, Wall, City, Circle, Moon, Meadow, Castle, Isle, Grid, Wood, Court, Petals, Pagoda, Slime, Dunes, Snow, Lamp, Storm, Stars, Rabbit, Deep, Towers, Planet, Gears }
+
+/// The first ones are what the welcome offers.
+pub const FIRST_THEMES: u64 = 15
+
+pub const THEMES: [Theme; 30] = [
+    Theme { name: "Tensei", id: "tensei", of: "", light: false, ground: 0x12100f, panel: 0x1d1a19, strong: 0xf8f1ea, text: 0xd3cac2, muted: 0x968b83, accent: 0xff6b4a, warm: 0xf0c987, scene: .Gate, high: 0x1a1113, low: 0xb5402e }
+    Theme { name: "Seireitei", id: "seireitei", of: "Bleach", light: false, ground: 0x0e1016, panel: 0x181b24, strong: 0xf4f5fa, text: 0xcacedb, muted: 0x878da0, accent: 0xff9142, warm: 0x86c8f2, scene: .Sword, high: 0x0a0d16, low: 0x33445f }
+    Theme { name: "Hidden Leaf", id: "leaf", of: "Naruto", light: false, ground: 0x14130d, panel: 0x201e15, strong: 0xf7f1e1, text: 0xd5cdb6, muted: 0x9a9179, accent: 0xff9d2e, warm: 0x7fc99a, scene: .Leaf, high: 0x3a2a4a, low: 0xf08a3c }
+    Theme { name: "Grand Line", id: "grandline", of: "One Piece", light: true, ground: 0xf2f8fb, panel: 0xffffff, strong: 0x14303f, text: 0x34505f, muted: 0x587482, accent: 0xc22f26, warm: 0x8a6400, scene: .Sea, high: 0x4aa8dc, low: 0xdff2f6 }
+    Theme { name: "Shiganshina", id: "shiganshina", of: "Attack on Titan", light: false, ground: 0x15120f, panel: 0x211c18, strong: 0xf4ebe0, text: 0xd1c4b6, muted: 0x9a8b7c, accent: 0xe87a58, warm: 0x9cc28a, scene: .Wall, high: 0x3d3430, low: 0xe0935a }
+    Theme { name: "Shibuya Night", id: "shibuya", of: "Jujutsu Kaisen", light: false, ground: 0x0f0c17, panel: 0x1a1526, strong: 0xf6f0fd, text: 0xcfc5e0, muted: 0x9086a8, accent: 0x9c7bff, warm: 0xff6f8c, scene: .City, high: 0x0b0818, low: 0x5a2a7a }
+    Theme { name: "Amestris", id: "amestris", of: "Fullmetal Alchemist", light: false, ground: 0x130f10, panel: 0x1f1819, strong: 0xf7eee4, text: 0xd4c6bb, muted: 0x9c8a82, accent: 0xf0b740, warm: 0xe56a5f, scene: .Circle, high: 0x17090c, low: 0x6a1f22 }
+    Theme { name: "Geofront", id: "geofront", of: "Evangelion", light: false, ground: 0x100d18, panel: 0x1b1628, strong: 0xf3effc, text: 0xcbc4dd, muted: 0x8d84a6, accent: 0x8fe05a, warm: 0xff9b3d, scene: .Towers, high: 0x1a0f2c, low: 0xd84a2a }
+    Theme { name: "Moon Kingdom", id: "moonkingdom", of: "Sailor Moon", light: false, ground: 0x13132a, panel: 0x1e1e3c, strong: 0xfbf4ff, text: 0xd3cde8, muted: 0x9690b8, accent: 0xffa3cf, warm: 0xffdf8a, scene: .Moon, high: 0x14123a, low: 0x8a5aa8 }
+    Theme { name: "Valley of the Wind", id: "valley", of: "Nausicaä", light: true, ground: 0xf4f8f2, panel: 0xffffff, strong: 0x1d3230, text: 0x3d5450, muted: 0x5c736e, accent: 0x1c6f94, warm: 0x9a5a14, scene: .Meadow, high: 0x6fb7dc, low: 0xf2f0d8 }
+    Theme { name: "Moving Castle", id: "howl", of: "Howl’s Moving Castle", light: true, ground: 0xfaf5ee, panel: 0xffffff, strong: 0x32283a, text: 0x54475c, muted: 0x786a7e, accent: 0x7a4fb0, warm: 0x2f7566, scene: .Castle, high: 0x8fb8e6, low: 0xfde3cc }
+    Theme { name: "Koriko", id: "koriko", of: "Kiki’s Delivery Service", light: false, ground: 0x0f1424, panel: 0x1a2035, strong: 0xf5f2ec, text: 0xcccfdc, muted: 0x8b93ab, accent: 0xff7d74, warm: 0xf6cf7e, scene: .Moon, high: 0x101c3e, low: 0x54689a }
+    Theme { name: "Laputa", id: "laputa", of: "Castle in the Sky", light: true, ground: 0xf0f7fa, panel: 0xffffff, strong: 0x17303a, text: 0x37525c, muted: 0x597580, accent: 0x137a6c, warm: 0xa0561a, scene: .Isle, high: 0x3f93d2, low: 0xe6f4f8 }
+    Theme { name: "Section 9", id: "section9", of: "Ghost in the Shell", light: false, ground: 0x081113, panel: 0x121d20, strong: 0xe9f8f6, text: 0xbbd2d1, muted: 0x79959a, accent: 0x52e0b8, warm: 0xffa45c, scene: .Grid, high: 0x04090c, low: 0x14606a }
+    Theme { name: "Whale Island", id: "whale", of: "Hunter × Hunter", light: true, ground: 0xf5f8ee, panel: 0xffffff, strong: 0x22301c, text: 0x445339, muted: 0x647357, accent: 0x33782c, warm: 0xa84f1c, scene: .Sea, high: 0x86cbe8, low: 0xf8f3cf }
+    Theme { name: "The Wired", id: "wired", of: "Serial Experiments Lain", light: false, ground: 0x110f14, panel: 0x1c1920, strong: 0xf4f0f4, text: 0xcec7cf, muted: 0x938a97, accent: 0xf08a9c, warm: 0x9fd0c4, scene: .Grid, high: 0x0d0a12, low: 0x5e2a44 }
+    Theme { name: "Karasuno", id: "karasuno", of: "Haikyuu!!", light: false, ground: 0x111113, panel: 0x1c1c20, strong: 0xf6f3ee, text: 0xd0cdc9, muted: 0x92908f, accent: 0xff8a2a, warm: 0x9ab8e8, scene: .Court, high: 0x141418, low: 0x7a3c12 }
+    Theme { name: "April", id: "april", of: "Your Lie in April", light: true, ground: 0xfcf5f5, panel: 0xffffff, strong: 0x3a2630, text: 0x5c454f, muted: 0x816672, accent: 0xb93f6c, warm: 0x3a6c9c, scene: .Petals, high: 0x9cc6ec, low: 0xfde4ea }
+    Theme { name: "Rear Palace", id: "palace", of: "The Apothecary Diaries", light: false, ground: 0x0e1613, panel: 0x18221e, strong: 0xf2f4ea, text: 0xc9d1c4, muted: 0x87958b, accent: 0x7fd1a0, warm: 0xf08f86, scene: .Pagoda, high: 0x10241f, low: 0xc0704a }
+    Theme { name: "Tempest", id: "tempest", of: "That Time I Got Reincarnated as a Slime", light: false, ground: 0x0b1420, panel: 0x152031, strong: 0xeef6ff, text: 0xc2d0e2, muted: 0x8092aa, accent: 0x5fc0ff, warm: 0xffd070, scene: .Slime, high: 0x0c1c3a, low: 0x3f8ac8 }
+    Theme { name: "Shinigami Realm", id: "shinigami", of: "Death Note", light: false, ground: 0x0f0e0e, panel: 0x1a1818, strong: 0xf1eeea, text: 0xc9c4bf, muted: 0x8c8681, accent: 0xe8534a, warm: 0xc9b47e, scene: .Dunes, high: 0x0c0b0c, low: 0x5a4a40 }
+    Theme { name: "Namek", id: "namek", of: "Dragon Ball", light: false, ground: 0x0c1613, panel: 0x16231f, strong: 0xeffaee, text: 0xc3d7c9, muted: 0x81998c, accent: 0xffa630, warm: 0x7de0b0, scene: .Planet, high: 0x0f3a34, low: 0x8fd486 }
+    Theme { name: "Vinland", id: "vinland", of: "Vinland Saga", light: true, ground: 0xf6f6f1, panel: 0xffffff, strong: 0x272b2c, text: 0x474e50, muted: 0x687072, accent: 0x8c4a1c, warm: 0x2c6787, scene: .Snow, high: 0x9db8c8, low: 0xf2ead8 }
+    Theme { name: "Night Parade", id: "mushishi", of: "Mushishi", light: false, ground: 0x0c1512, panel: 0x16211d, strong: 0xeef5ec, text: 0xc2d0c5, muted: 0x81938a, accent: 0xa6e07a, warm: 0x8fd6e6, scene: .Wood, high: 0x08120f, low: 0x2c5a48 }
+    Theme { name: "Lantern Waste", id: "lantern", of: "Narnia", light: false, ground: 0x0e141c, panel: 0x18202b, strong: 0xf2f5f8, text: 0xc8d0da, muted: 0x8792a2, accent: 0xffc968, warm: 0x9fd4e8, scene: .Lamp, high: 0x0e1826, low: 0x52687e }
+    Theme { name: "Upside Down", id: "upside", of: "Stranger Things", light: false, ground: 0x0e0d14, panel: 0x191721, strong: 0xf5eef0, text: 0xcdc3ca, muted: 0x91858f, accent: 0xff4f55, warm: 0x6fb6e0, scene: .Storm, high: 0x080a16, low: 0x7a1a26 }
+    Theme { name: "Neverland", id: "neverland", of: "Peter Pan", light: false, ground: 0x0a1424, panel: 0x142036, strong: 0xf0f6ff, text: 0xc4cfe2, muted: 0x8290aa, accent: 0x8fe39a, warm: 0xffe08a, scene: .Stars, high: 0x081430, low: 0x2f5a8a }
+    Theme { name: "Wonderland", id: "wonderland", of: "Alice in Wonderland", light: true, ground: 0xf7f4fb, panel: 0xffffff, strong: 0x2c2340, text: 0x4d4263, muted: 0x716687, accent: 0x5a48b8, warm: 0xb23a58, scene: .Rabbit, high: 0xa8b8ec, low: 0xf8e2ee }
+    Theme { name: "Nautilus", id: "nautilus", of: "Twenty Thousand Leagues Under the Seas", light: false, ground: 0x07151b, panel: 0x112229, strong: 0xecf6f4, text: 0xbdd0d0, muted: 0x7c9599, accent: 0xe8b25a, warm: 0x5fd0c8, scene: .Deep, high: 0x2a7f8c, low: 0x041016 }
+    Theme { name: "Trantor", id: "trantor", of: "Foundation", light: false, ground: 0x10121a, panel: 0x1b1e28, strong: 0xf3f2ee, text: 0xcbccd2, muted: 0x8d909e, accent: 0xe0b96a, warm: 0x86b4f0, scene: .Gears, high: 0x0c1020, low: 0x5a4a5e }
+]
+
+/// The theme called `name`, by its name, its id or its story, however it is written.
+pub fn theme_at(name: str) -> Option<u64> {
+    let want = name.trim().lower()
+    if want.is_empty() { return .None }
+    for i in 0..THEMES.len() { if THEMES[i].id == want || THEMES[i].name.lower() == want { return .Some(i) } }
+    for i in 0..THEMES.len() { if THEMES[i].of.lower() == want { return .Some(i) } }
+    for i in 0..THEMES.len() { if THEMES[i].name.lower().starts_with(want) || THEMES[i].id.starts_with(want) { return .Some(i) } }
+    .None
+}
+
+/// `t` of the way from one colour to another.
+pub fn mix(a: u32, b: u32, t: f64) -> u32 {
+    let r = part(a, b, t, 16)
+    let g = part(a, b, t, 8)
+    let l = part(a, b, t, 0)
+    (r << 16) | (g << 8) | l
+}
+
+priv fn part(a: u32, b: u32, t: f64, sh: u32) -> u32 {
+    let x = ((a >> sh) & 255).to_f64()
+    let y = ((b >> sh) & 255).to_f64()
+    clampf(x + (y - x) * t + 0.5, 0.0, 255.0).to_u32()
+}
+
+/// How light a colour is to the eye, and how far two of them stand apart: 1 not at all, 21 the most.
+pub fn weight_of(c: u32) -> f64 { plainly((c >> 16) & 255) * 0.2126 + plainly((c >> 8) & 255) * 0.7152 + plainly(c & 255) * 0.0722 }
+priv fn plainly(v: u32) -> f64 { let x = v.to_f64() / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+pub fn contrast(a: u32, b: u32) -> f64 { let x = weight_of(a); let y = weight_of(b); (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05) }
+pub fn pale(c: u32) -> bool { weight_of(c) > 0.32 }

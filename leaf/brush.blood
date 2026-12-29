@@ -1,0 +1,63 @@
+/// A canvas to paint on: from the top left, in points of its own, with soft edges.
+namespace leaf
+
+pub struct Brush { ctx: u64, pub w: f64, pub h: f64 }
+
+pub fn brush(w: u64, h: u64) -> Brush needs { Mac } {
+    let sp = srgb()
+    let ctx = Mac.own_canvas(0, w, h, 8, w * 4, sp, 1)
+    Mac.drop(sp)
+    if ctx != 0 { Mac.cap(ctx, 1); Mac.bend(ctx, 1) }
+    Brush { ctx, w: w.to_f64(), h: h.to_f64() }
+}
+
+fn Brush.trace(b: Brush, p: [P2]) needs { Mac } {
+    if p.len() == 0 { return }
+    Mac.from(b.ctx, p[0].x, b.h - p[0].y)
+    for i in 1..p.len() { Mac.to(b.ctx, p[i].x, b.h - p[i].y) }
+}
+pub fn Brush.poly(b: Brush, p: [P2], c: u32, a: f64) needs { Mac } { Mac.ink(b.ctx, red(c), green(c), blue(c), a); b.trace(p); Mac.shut(b.ctx); Mac.flood(b.ctx) }
+pub fn Brush.line(b: Brush, p: [P2], wide: f64, c: u32, a: f64) needs { Mac } { Mac.pen(b.ctx, red(c), green(c), blue(c), a); Mac.thick(b.ctx, wide); b.trace(p); Mac.stroke(b.ctx) }
+pub fn Brush.rect(b: Brush, x: f64, y: f64, w: f64, h: f64, c: u32, a: f64) needs { Mac } { Mac.ink(b.ctx, red(c), green(c), blue(c), a); Mac.fill(b.ctx, x, b.h - y - h, w, h) }
+pub fn Brush.oval(b: Brush, x: f64, y: f64, rx: f64, ry: f64, c: u32, a: f64) needs { Mac } { Mac.ink(b.ctx, red(c), green(c), blue(c), a); Mac.ring(b.ctx, x - rx, b.h - y - ry, rx * 2.0, ry * 2.0); Mac.flood(b.ctx) }
+pub fn Brush.disc(b: Brush, x: f64, y: f64, r: f64, c: u32, a: f64) needs { Mac } { b.oval(x, y, r, r, c, a) }
+pub fn Brush.ring(b: Brush, x: f64, y: f64, r: f64, wide: f64, c: u32, a: f64) needs { Mac } { Mac.pen(b.ctx, red(c), green(c), blue(c), a); Mac.thick(b.ctx, wide); Mac.ring(b.ctx, x - r, b.h - y - r, r * 2.0, r * 2.0); Mac.stroke(b.ctx) }
+
+/// From one colour to another, down from `y0` to `y1`. Over and under that nothing.
+pub fn Brush.fall(b: Brush, y0: f64, y1: f64, c: u32, a: f64, d: u32, e: f64) needs { Mac } {
+    let sp = srgb()
+    let parts: [f64; 8] = [red(c), green(c), blue(c), a, red(d), green(d), blue(d), e]
+    let at: [f64; 2] = [0.0, 1.0]
+    let g = Mac.shades(sp, parts, at, 2)
+    Mac.push(b.ctx)
+    Mac.clip(b.ctx, 0.0, b.h - y1, b.w, y1 - y0)
+    Mac.shade_along(b.ctx, g, 0.0, b.h - y0, 0.0, b.h - y1, 3)
+    Mac.pop(b.ctx)
+    if g != 0 { Mac.drop(g) }
+    Mac.drop(sp)
+}
+
+/// Light round a place, which is gone at `r`.
+pub fn Brush.glow(b: Brush, x: f64, y: f64, r: f64, c: u32, a: f64) needs { Mac } {
+    let sp = srgb()
+    let parts: [f64; 16] = [red(c), green(c), blue(c), a, red(c), green(c), blue(c), a * 0.42, red(c), green(c), blue(c), a * 0.12, red(c), green(c), blue(c), 0.0]
+    let at: [f64; 4] = [0.0, 0.3, 0.62, 1.0]
+    let g = Mac.shades(sp, parts, at, 4)
+    Mac.shade_round(b.ctx, g, x, b.h - y, 0.0, x, b.h - y, r, 0)
+    if g != 0 { Mac.drop(g) }
+    Mac.drop(sp)
+}
+
+/// What was painted. The canvas is gone after this.
+pub fn Brush.done(b: Brush) -> image.Image needs { Mac } {
+    let img = Mac.shot(b.ctx)
+    let data = Mac.copied(Mac.source_of(img))
+    let px = bytes_of(data)
+    if data != 0 { Mac.drop(data) }
+    if img != 0 { Mac.drop(img) }
+    Mac.drop(b.ctx)
+    loosen(mut px)
+    let n = b.w.to_u64() * b.h.to_u64() * 4
+    if px.len() != n { px = Vec.filled(n, 0) }
+    image.Image { w: b.w.to_u32(), h: b.h.to_u32(), pixels: px }
+}

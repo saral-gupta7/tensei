@@ -1,0 +1,226 @@
+/// Letters, small pictures, keys and buttons: what everything that is seen is made of.
+namespace tenseiapp
+
+fn Face.fill(mut f: Face, at: tensei.Box4, look: Fill) { f.pieces.push(Piece { at, kind: .Fill(look), layer: f.layer, clip: f.clip }) }
+
+/// A fill that moves to its place when it was somewhere else before.
+fn Face.slide_fill(mut f: Face, name: str, at: tensei.Box4, look: Fill) { f.pieces.push(Piece { at, kind: .Fill(look), layer: f.layer, glide: name.clone(), clip: f.clip }) }
+
+fn Face.zone(mut f: Face, at: tensei.Box4, hit: Hit) { f.zones.push(Zone { at: if f.clip is .Some(c) { at.meet(c) } else { at }, hit, layer: f.layer }) }
+
+fn Face.th(f: Face) -> tensei.Theme { tensei.THEMES[f.s.set.theme].clone() }
+
+pub fn wide(sh: ui.Window, t: str, size: f64, face: u8) -> f64 needs { ui.WindowHost } { sh.measure_text(t, size.to_f32(), face, "").to_f64() }
+
+/// `t`, cut so that it is no wider than `most`, and how wide it is.
+fn cut(sh: ui.Window, t: str, most: f64, size: f64, face: u8) -> (str, f64) needs { ui.WindowHost } {
+    let w = wide(sh, t, size, face)
+    if w <= most { return (t.clone(), w) }
+    let lo: u64 = 0
+    let hi = t.len()
+    while lo + 1 < hi {
+        let mid = t.floor_char_boundary((lo + hi) / 2)
+        if mid <= lo { break }
+        if wide(sh, "${t[..mid]}…", size, face) <= most { lo = mid } else { hi = mid }
+    }
+    if lo == 0 { return ("", 0.0) }
+    let out = "${t[..lo].clone().trim()}…"
+    let n = wide(sh, out, size, face)
+    (out, n)
+}
+
+/// A file's name, with the middle left out when it is too long: how it starts and ends says the most.
+fn cut_name(sh: ui.Window, t: str, most: f64, size: f64, face: u8) -> (str, f64) needs { ui.WindowHost } {
+    let w = wide(sh, t, size, face)
+    if w <= most { return (t.clone(), w) }
+    let n = t.len()
+    let from = t.floor_char_boundary(n - std.num.min(n / 3, 9))
+    let end = t[from..].clone()
+    let room = most - wide(sh, "…$end", size, face)
+    if room < size * 2.0 { return cut(sh, t, most, size, face) }
+    let lo: u64 = 0
+    let hi = from
+    while lo + 1 < hi {
+        let mid = t.floor_char_boundary((lo + hi) / 2)
+        if mid <= lo { break }
+        if wide(sh, t[..mid].clone(), size, face) <= room { lo = mid } else { hi = mid }
+    }
+    let out = "${t[..lo].clone().trim()}…$end"
+    let q = wide(sh, out, size, face)
+    (out, q)
+}
+
+/// Writes `t` with its letters centred on the line through `y`, cut to `most`. Says how wide it was.
+fn Face.words(mut f: Face, sh: ui.Window, x: f64, y: f64, most: f64, t: str, size: f64, face: u8, tint: u32) -> f64 needs { ui.WindowHost } {
+    if t.is_empty() || most <= 0.0 { return 0.0 }
+    let (text, w) = cut(sh, t, most, size, face)
+    if text.is_empty() { return 0.0 }
+    let h = (size * 1.6).ceil()
+    f.pieces.push(Piece { at: box(x, y - h * 0.5, w.ceil() + 4.0, h), kind: .Words { text, size, face, tint, alpha: 1.0 }, layer: f.layer, clip: f.clip })
+    w
+}
+
+fn Face.words_mid(mut f: Face, sh: ui.Window, cx: f64, y: f64, most: f64, t: str, size: f64, face: u8, tint: u32) needs { ui.WindowHost } {
+    let w = std.f64.min(wide(sh, t, size, face), most)
+    let _ = f.words(sh, cx - w * 0.5, y, most, t, size, face, tint)
+}
+
+fn Face.words_end(mut f: Face, sh: ui.Window, x: f64, y: f64, most: f64, t: str, size: f64, face: u8, tint: u32) -> f64 needs { ui.WindowHost } {
+    let w = std.f64.min(wide(sh, t, size, face), most)
+    let _ = f.words(sh, x - w, y, most, t, size, face, tint)
+    w
+}
+
+/// A key the way it looks on a keyboard. Says how wide it is.
+fn Face.key(mut f: Face, sh: ui.Window, x: f64, y: f64, t: str, on: u32) -> f64 needs { ui.WindowHost } {
+    let th = f.th()
+    let n = wide(sh, t, 10.5, MONO)
+    let w = std.f64.max(n + 11.0, 19.0)
+    f.fill(box(x, y - 9.0, w, 18.0), Fill { tint: tensei.mix(on, th.text, 0.07), corner: 5.0, edge: .Some(tensei.mix(on, th.text, 0.16)) })
+    let _ = f.words(sh, x + (w - n) * 0.5, y, 200.0, t, 10.5, MONO, tensei.mix(on, th.text, 0.86))
+    w
+}
+
+fn key_wide(sh: ui.Window, t: str) -> f64 needs { ui.WindowHost } { std.f64.max(wide(sh, t, 10.5, MONO) + 11.0, 19.0) }
+
+/// The front of everything under the pointer.
+pub fn Face.under(f: Face) -> Option<Hit> {
+    let best: Option<Hit> = .None
+    let high: u64 = 0
+    for z in f.zones { if z.at.holds(f.x, f.y) && (best is .None || z.layer >= high) { best = .Some(z.hit); high = z.layer } }
+    best
+}
+
+fn Face.over(f: Face, h: Hit) -> bool { if f.held is .Some(k) { return k == h }; if f.under() is .Some(k) { k == h } else { false } }
+
+/// The pointer is over it, and holds nothing else.
+fn Face.hover(f: Face, at: tensei.Box4) -> bool { at.holds(f.x, f.y) && f.held is .None && !(f.layer < CARDS && f.carded()) }
+
+/// Those small pictures that were seen the longest ago go, until no more than `most` is left. None that is on the screen.
+pub fn Face.make_room(mut f: Face, mut sh: ui.Window, most: u64) needs { ui.WindowHost } {
+    while f.tex.len() > 0 {
+        let all: u64 = 0
+        let old: u64 = 0
+        for k in 0..f.tex.len() { all += (f.tex[k].w * f.tex[k].h * 4.0).to_u64(); if f.tex[k].last < f.tex[old].last { old = k } }
+        if all <= most && f.tex.len() <= 900 || f.tex[old].last + 1 >= f.turns { break }
+        if f.tex[old].w > 0.0 { sh.release_image(f.tex[old].id) }
+        let _ = f.tex.try_remove(old)
+    }
+}
+
+/// Which picture is in `slot`, if it is the one with this stamp.
+fn Face.held_as(mut f: Face, slot: u64, stamp: u64) -> Option<u64> { for i in 0..f.tex.len() { if f.tex[i].slot == slot && f.tex[i].stamp == stamp { f.tex[i].last = f.turns; return .Some(i) } }; .None }
+
+/// Puts a picture that was made here on the graphics card.
+fn Face.hold(mut f: Face, mut sh: ui.Window, slot: u64, stamp: u64, img: image.Image) -> u64 needs { ui.WindowHost } {
+    for i in 0..f.tex.len() { if f.tex[i].slot == slot {
+        f.tex[i].id = if f.tex[i].w > 0.0 { sh.replace_image(f.tex[i].id, img.pixels, img.w.to_u64(), img.h.to_u64()) } else { sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64()) }
+        f.tex[i].stamp = stamp
+        f.tex[i].last = f.turns
+        f.tex[i].w = img.w.to_f64()
+        f.tex[i].h = img.h.to_f64()
+        return i
+    } }
+    f.tex.push(Tex { slot, id: sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64()), w: img.w.to_f64(), h: img.h.to_f64(), last: f.turns, stamp, born: f.now })
+    f.tex.len() - 1
+}
+
+/// How clear something is that has just come.
+fn Face.fresh(mut f: Face, born: u64, ns: u64) -> f64 {
+    if f.still || !f.s.set.moves { return 1.0 }
+    let age = f.now - std.num.min(born, f.now)
+    if age >= ns { return 1.0 }
+    f.more = true
+    let t = age.to_f64() / ns.to_f64()
+    std.f64.max(t * (2.0 - t), 0.04)
+}
+
+fn Face.icon(mut f: Face, mut sh: ui.Window, name: str, at: tensei.Box4, tint: u32) needs { ui.WindowHost } {
+    let w = (at.w * f.scale).round().to_u64()
+    let slot = std.hash.xxh64("$name $tint $w", 77)
+    let i = f.held_as(slot, 1) ?? f.hold(mut sh, slot, 1, tensei.icon(name, w, tint))
+    f.pieces.push(Piece { at, kind: .Pic { id: f.tex[i].id, corner: 0.0, alpha: 1.0, w: 0.0, h: 0.0 }, layer: f.layer, clip: f.clip })
+}
+
+/// A button with a drawing on it. Says whether the pointer is over it.
+fn Face.button_icon(mut f: Face, mut sh: ui.Window, b: tensei.Box4, icon: str, lit: bool, hit: Hit) -> bool needs { ui.WindowHost } {
+    let th = f.th()
+    let over = f.hover(b)
+    let on = if f.layer >= CARDS { th.panel } else { f.bar_tint() }
+    if lit { f.fill(b, Fill { tint: tensei.mix(on, th.accent, 0.2), corner: 7.0 }) } else if over { f.fill(b, Fill { tint: tensei.mix(on, th.text, 0.12), corner: 7.0 }) }
+    let k = 16.0
+    f.icon(mut sh, icon, box(b.x + (b.w - k) * 0.5, b.y + (b.h - k) * 0.5, k, k), if lit { th.accent } else if over { th.strong } else { tensei.mix(on, th.text, 0.86) })
+    f.zone(b, hit)
+    over
+}
+
+/// What a button is for, and its key, close to it.
+fn Face.tip(mut f: Face, sh: ui.Window, cx: f64, y: f64, name: str, key: str) needs { ui.WindowHost } {
+    let th = f.th()
+    // Not for a pointer that only passes by; but once one has shown, the ones beside it do so at once.
+    if name != f.tip_of {
+        f.tip_since = if f.now < f.tip_last + NEAR_NS && f.now > f.tip_since + REST_NS { f.now - REST_NS - FADE_NS } else { f.now }
+        f.tip_of = name.clone()
+    } else if f.now > f.tip_last + NEAR_NS { f.tip_since = f.now }
+    f.tip_last = f.now
+    let age = f.now - std.num.min(f.tip_since, f.now)
+    if !f.still && age < REST_NS + FADE_NS { f.more = true }
+    let see = if f.still { 1.0 } else if age < REST_NS { 0.0 } else { std.f64.min((age - REST_NS).to_f64() / FADE_NS.to_f64(), 1.0) }
+    if see <= 0.0 { return }
+    let was = f.layer
+    f.layer = TOPMOST
+    let a = wide(sh, name, 11.5, MEDIUM)
+    let caps: Vec<str> = []
+    for q in key.split(" ") { if !q.is_empty() { caps.push(q.clone()) } }
+    let k = 0.0f64
+    for q in caps { k += std.f64.max(wide(sh, q, 10.5, MEDIUM) + 10.0, 18.0) + 3.0 }
+    let w = a + k + (if caps.len() > 0 { 26.0 } else { 22.0 })
+    let y1 = y + (1.0 - see) * 3.0
+    let at = box(tensei.clampf(cx - w * 0.5, 6.0, std.f64.max(f.w - w - 6.0, 6.0)), y1, w, 28.0)
+    // The colours the other way round, so that it stands off from whatever is under it.
+    f.fill(at, Fill { tint: th.strong, alpha: see, corner: 8.0, lift: 0.3 * see })
+    let from = f.pieces.len()
+    let _ = f.words(sh, at.x + 11.0, y1 + 14.0, 300.0, name, 11.5, MEDIUM, th.ground)
+    let kx = at.x + 20.0 + a
+    for q in caps {
+        let n = wide(sh, q, 10.5, MEDIUM)
+        let c = std.f64.max(n + 10.0, 18.0)
+        f.fill(box(kx, y1 + 5.0, c, 18.0), Fill { tint: tensei.mix(th.strong, th.ground, 0.13), corner: 5.0 })
+        let _ = f.words(sh, kx + (c - n) * 0.5, y1 + 14.0, n + 4.0, q, 10.5, MEDIUM, tensei.mix(th.strong, th.ground, 0.72))
+        kx += c + 3.0
+    }
+    for i in from..f.pieces.len() { f.pieces[i].kind = f.pieces[i].kind.faded(see) }
+    f.layer = was
+}
+
+/// A word on a small ground of its own. Says where it ends.
+fn Face.pill(mut f: Face, sh: ui.Window, x: f64, mid: f64, t: str, loud: bool) -> f64 needs { ui.WindowHost } {
+    let th = f.th()
+    let on = f.bar_tint()
+    let n = wide(sh, t, 11.5, MEDIUM)
+    f.fill(box(x, mid - 10.0, n + 18.0, 20.0), Fill { tint: if loud { th.accent } else { tensei.mix(on, th.text, 0.12) }, corner: 6.0 })
+    let _ = f.words(sh, x + 9.0, mid, n + 4.0, t, 11.5, MEDIUM, if !loud { th.strong } else { ink_on(th.accent) })
+    x + n + 18.0
+}
+
+fn ink_on(c: u32) -> u32 { if tensei.pale(c) { 0x14120f } else { 0xffffff } }
+
+/// `t` in lines no wider than `most`, `rows` of them at the most.
+fn wrapped(sh: ui.Window, t: str, most: f64, size: f64, face: u8, rows: u64) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    for part in t.split("\n") {
+        let line = ""
+        for w in part.split(" ") {
+            let next = if line.is_empty() { w.clone() } else { "$line $w" }
+            if !line.is_empty() && wide(sh, next, size, face) > most { out.push(line); line = w.clone(); if out.len() > rows { break } } else { line = next }
+        }
+        if out.len() > rows { break }
+        out.push(line)
+    }
+    if out.len() > rows && rows > 0 {
+        while out.len() > rows { let _ = out.try_pop() }
+        let (q, _) = cut(sh, "${out[rows - 1]} …", most, size, face)
+        out[rows - 1] = if q.ends_with("…") { q } else { "$q…" }
+    }
+    out
+}

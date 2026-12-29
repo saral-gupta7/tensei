@@ -1,0 +1,183 @@
+/// Everything there is to do, by name, and every key there is.
+namespace tensei
+
+/// `page`: only when a file is open.
+pub struct Action { pub name: str, pub keys: str = "", pub does: str, pub page: bool = true }
+pub const ACTIONS: [Action; 62] = [
+    Action { name: "Open a file", keys: "⌘O", does: "files", page: false }
+    Action { name: "Search in this file", keys: "/", does: "find" }
+    Action { name: "Search in every PDF of this folder", keys: "g/", does: "grep", page: false }
+    Action { name: "Save", keys: "⌘S", does: "w" }
+    Action { name: "Export, or make it smaller", keys: "gx", does: "export" }
+    Action { name: "Contents", keys: "t", does: "contents" }
+    Action { name: "All pages at once", keys: "T", does: "pages" }
+    Action { name: "Highlights and notes", keys: "gn", does: "marks" }
+    Action { name: "Choose words", keys: "v", does: "select" }
+    Action { name: "Draw and write on the page", keys: "e", does: "tool" }
+    Action { name: "Pen", keys: "ep", does: "tool pen" }
+    Action { name: "Arrow", keys: "eA", does: "tool arrow" }
+    Action { name: "Frame", keys: "es", does: "tool frame" }
+    Action { name: "Text", keys: "ei", does: "tool text" }
+    Action { name: "Sign", keys: "gs", does: "sign" }
+    Action { name: "Cover something for good", keys: "X", does: "tool redact" }
+    Action { name: "Capture a part of a page", keys: "x", does: "capture" }
+    Action { name: "Follow a link", keys: "f", does: "hints" }
+    Action { name: "Read the words in a scan", keys: "go", does: "ocr" }
+    Action { name: "Look a word up", keys: "K", does: "dictionary" }
+    Action { name: "Export the notes as Markdown", does: "notes" }
+    Action { name: "Put another PDF after this one", does: "merge" }
+    Action { name: "Pages in the theme’s colours", keys: "gi", does: "tint", page: false }
+    Action { name: "Without margins", keys: "zt", does: "trim" }
+    Action { name: "One page under the other", keys: "c", does: "long" }
+    Action { name: "Two pages side by side", keys: "c", does: "twin" }
+    Action { name: "One page at a time", keys: "c", does: "one" }
+    Action { name: "As wide as the window", keys: "zw", does: "fit width" }
+    Action { name: "The whole page", keys: "zp", does: "fit page" }
+    Action { name: "As large as reads well", keys: "zz", does: "fit auto" }
+    Action { name: "Rotate the view", keys: "r", does: "rotate" }
+    Action { name: "Rotate this page for good", does: "turn" }
+    Action { name: "Take this page out", does: "delete" }
+    Action { name: "Scroll by itself", keys: "ga", does: "scroll" }
+    Action { name: "Present", keys: "P", does: "present" }
+    Action { name: "Print", keys: "⌘P", does: "print" }
+    Action { name: "Split, side by side", keys: "⌘D", does: "vsplit" }
+    Action { name: "Split, one over the other", keys: "⇧⌘D", does: "split" }
+    Action { name: "Close the other splits", does: "only" }
+    Action { name: "Open files", keys: "gp", does: "docs" }
+    Action { name: "The next open file", keys: "gt", does: "bn" }
+    Action { name: "Theme", keys: "⌘T", does: "theme", page: false }
+    Action { name: "Glass", keys: "⌘G", does: "glass", page: false }
+    Action { name: "Calm: only the page", keys: "⌘.", does: "calm" }
+    Action { name: "Fill the screen", keys: "⌃⌘F", does: "full", page: false }
+    Action { name: "Settings", keys: "⌘,", does: "settings", page: false }
+    Action { name: "About this file", keys: "i", does: "info" }
+    Action { name: "Library: the PDFs in this folder", keys: "-", does: "library", page: false }
+    Action { name: "Home", keys: "gh", does: "home", page: false }
+    Action { name: "Browse with the Mac’s own window", keys: "O", does: "pick", page: false }
+    Action { name: "Rename this file", does: "rename" }
+    Action { name: "Show it in the Finder", keys: "gr", does: "reveal", page: false }
+    Action { name: "Copy the words of this page", keys: "yy", does: "copy" }
+    Action { name: "Copy where the file is", keys: "yp", does: "path" }
+    Action { name: "Undo", keys: "u", does: "undo" }
+    Action { name: "Redo", keys: "⌃R", does: "redo" }
+    Action { name: "Put the original back", does: "restore" }
+    Action { name: "Read the file again", does: "reload" }
+    Action { name: "Sort the library", keys: "O", does: "sort", page: false }
+    Action { name: "The command tensei, for the terminal", does: "command", page: false }
+    Action { name: "Every key", keys: "?", does: "help", page: false }
+    Action { name: "Quit", keys: "⌘Q", does: "qa", page: false }
+]
+
+/// `keys` are apart by two spaces. One without keys is a heading.
+pub struct Cap { pub keys: str = "", pub does: str }
+pub const HELP: [Cap; 109] = [
+    Cap { does: "Reading" }
+    Cap { keys: "j  k", does: "Scroll" }
+    Cap { keys: "Space", does: "A screen on, back with ⇧" }
+    Cap { keys: "⌃D  ⌃U", does: "Half a screen" }
+    Cap { keys: "h  l", does: "The page before, the next" }
+    Cap { keys: "gg  G", does: "First page, last page" }
+    Cap { keys: "42G  50%", does: "Page 42, the middle" }
+    Cap { keys: "[[  ]]", does: "Chapter before, next" }
+    Cap { keys: "⌃O  ⌃I", does: "Where you were, and on again" }
+    Cap { keys: "ma  'a", does: "Mark a place, go to it" }
+    Cap { keys: "f", does: "Follow a link by its letters" }
+    Cap { keys: "t  T", does: "Contents, all pages" }
+    Cap { keys: "ga", does: "Scroll by itself" }
+    Cap { does: "Finding" }
+    Cap { keys: "/", does: "Search in this file" }
+    Cap { keys: "n  N", does: "The next one, the one before" }
+    Cap { keys: "g/", does: "Search in every PDF of the folder" }
+    Cap { keys: "K", does: "What a word means" }
+    Cap { keys: "go", does: "Read the words in a scan" }
+    Cap { does: "How it looks" }
+    Cap { keys: "+  -", does: "Larger, smaller" }
+    Cap { keys: "zw  zp  zz", does: "Width, page, as reads well" }
+    Cap { keys: "zt", does: "Without margins" }
+    Cap { keys: "c", does: "Under, beside, one at a time" }
+    Cap { keys: "r", does: "Rotate the view" }
+    Cap { keys: "gi", does: "Pages in the theme’s colours" }
+    Cap { keys: "⌘T  ⌘G", does: "Theme, glass" }
+    Cap { keys: "⌘.", does: "Only the page" }
+    Cap { keys: "P", does: "Present" }
+    Cap { does: "Choosing words" }
+    Cap { keys: "v  V", does: "Begin, whole lines" }
+    Cap { keys: "w  )  }", does: "On by word, sentence, paragraph" }
+    Cap { keys: "b  (  {", does: "And back" }
+    Cap { keys: "iw  is  ip", does: "This word, sentence, paragraph" }
+    Cap { keys: "o", does: "The other end" }
+    Cap { keys: "y", does: "Copy" }
+    Cap { keys: "s", does: "Highlight" }
+    Cap { keys: "_  -", does: "Underline, strike out" }
+    Cap { keys: "c", does: "Highlight with a comment" }
+    Cap { keys: "Tab", does: "Another colour" }
+    Cap { does: "Drawing on the page" }
+    Cap { keys: "e", does: "Begin" }
+    Cap { keys: "p  A  s  i", does: "Pen, arrow, frame, text" }
+    Cap { keys: "S", does: "Signature" }
+    Cap { keys: "X", does: "Cover for good" }
+    Cap { keys: "Tab", does: "The next thing drawn" }
+    Cap { keys: "h  j  k  l", does: "Move it, further with ⇧" }
+    Cap { keys: "+  -", does: "Larger, smaller" }
+    Cap { keys: "[  ]", does: "Thinner, thicker" }
+    Cap { keys: "1 – 8", does: "Colour" }
+    Cap { keys: "Enter", does: "Put it down without the pointer" }
+    Cap { keys: "d", does: "Take it away" }
+    Cap { keys: "gn", does: "Highlights and notes" }
+    Cap { keys: "Tab", does: "The next field of a form" }
+    Cap { does: "Capture" }
+    Cap { keys: "x", does: "A part of a page" }
+    Cap { keys: "Space", does: "All of the page" }
+    Cap { keys: "y", does: "Copy it as a picture" }
+    Cap { keys: "Enter", does: "Draw on it, dress it, save it" }
+    Cap { keys: "a  p  s", does: "Arrow, pen, frame" }
+    Cap { keys: "m  i  b", does: "Highlight, text, blur" }
+    Cap { keys: "g  o  c", does: "Ground, room, corners" }
+    Cap { does: "All pages" }
+    Cap { keys: "T", does: "Show them" }
+    Cap { keys: "x  V", does: "Choose, from here to there" }
+    Cap { keys: "d  y  p", does: "Cut, copy, put in" }
+    Cap { keys: "r", does: "Rotate for good" }
+    Cap { keys: "J  K", does: "Move on, back" }
+    Cap { does: "Files" }
+    Cap { keys: "⌘O", does: "Open, by any part of its name" }
+    Cap { keys: "-", does: "The PDFs in this folder" }
+    Cap { keys: "gh", does: "Home" }
+    Cap { keys: "gt  gT", does: "The next open file" }
+    Cap { keys: "⌘S", does: "Save. The original is kept" }
+    Cap { keys: "gx", does: "Export, smaller if you like" }
+    Cap { keys: ":w <5M", does: "Save it, no larger than that" }
+    Cap { keys: ":merge", does: "Put another PDF after it" }
+    Cap { keys: ":notes", does: "Your notes as Markdown" }
+    Cap { keys: "⌘P", does: "Print" }
+    Cap { does: "In the library" }
+    Cap { keys: "/", does: "A name, 2024, >10p, <5mb" }
+    Cap { keys: "x", does: "Choose" }
+    Cap { keys: "O  c", does: "Sort, tiles or a list" }
+    Cap { keys: "r  d", does: "Rename, to the bin" }
+    Cap { does: "Splits" }
+    Cap { keys: "⌘D  ⇧⌘D", does: "Side by side, one over the other" }
+    Cap { keys: "H  J  K  L", does: "Go to another" }
+    Cap { keys: "q", does: "Close this one" }
+    Cap { does: "Everything else" }
+    Cap { keys: ":", does: "All there is to do, by name" }
+    Cap { keys: "u  ⌃R", does: "Undo, redo" }
+    Cap { keys: ".", does: "The last change once more" }
+    Cap { keys: "qa  q", does: "Record keys, stop" }
+    Cap { keys: "@a", does: "Play them" }
+    Cap { keys: ":map", does: "Keys of your own" }
+    Cap { keys: "yy  yp  yi", does: "Copy the page, its path, a picture" }
+    Cap { keys: "i", does: "About this file" }
+    Cap { keys: "⌘,", does: "Settings" }
+    Cap { keys: "ZZ", does: "Save and close" }
+    Cap { keys: "Esc", does: "Put away what is open" }
+    Cap { does: "Presenting" }
+    Cap { keys: "Space", does: "On" }
+    Cap { keys: "b", does: "Dark, and back" }
+    Cap { keys: "Esc", does: "End it" }
+    Cap { does: "Signatures" }
+    Cap { keys: "gs", does: "Yours" }
+    Cap { keys: "n  i", does: "Write one, from a photo" }
+    Cap { keys: "1 – 9", does: "Put it on the page" }
+    Cap { keys: "d", does: "Forget it" }
+]

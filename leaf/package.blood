@@ -1,0 +1,13 @@
+/// PDFs, through what the Mac itself has for them: opened, drawn, read, marked and written. All of it happens on this
+/// computer, and nothing here touches a window.
+Package {
+    name: "leaf"
+    deps: [ Dep { name: "image", source: .Blood } ]
+    ffi: Ffi {
+        symbols: [
+            "objc_msgSend", "objc_msgSendSuper", "method_invoke", "class_getInstanceMethod", "objc_getClass", "sel_registerName", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop"
+            "CG*", "CF*", "CT*", "DCSCopyTextDefinition", "malloc_zone_pressure_relief"
+        ]
+        macos: Link { frameworks: ["Foundation", "AppKit", "CoreFoundation", "CoreGraphics", "CoreServices", "CoreText", "ImageIO", "PDFKit", "Quartz", "Vision"] }
+    }
+}

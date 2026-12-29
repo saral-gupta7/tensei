@@ -1,0 +1,140 @@
+/// Signatures: written once, or taken from a photo, and put on any page after. They stay on this Mac.
+namespace tensei
+
+/// One of them. Lines are in points from the top left of the pad; a photo is a file.
+pub struct Sign { pub path: str, pub lines: Vec<Vec<leaf.P2>> = [], pub w: f64 = 1.0, pub h: f64 = 1.0, pub photo: bool = false }
+
+/// The pad is this large, in its own points.
+pub const PAD_W: f64 = 460.0
+pub const PAD_H: f64 = 170.0
+
+pub fn read_signs(store: str) -> Vec<Sign> needs { std.sys.Fs } {
+    let out: Vec<Sign> = []
+    if store.is_empty() { return out }
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list("$store/signs") ?? []
+    let names: Vec<str> = []
+    for f in all { if f.name.ends_with(".txt") || f.name.ends_with(".png") { names.push(f.name.clone()) } }
+    names.sort_by { a, b => natural(a, b) }
+    for n in names {
+        let path = "$store/signs/$n"
+        let b: Vec<u8> = std.sys.Fs.read(path) ?? []
+        if n.ends_with(".png") {
+            // How large it is stands near the beginning of the file.
+            if b.len() > 24 { out.push(Sign { path, w: long_at(b, 16).to_f64(), h: long_at(b, 20).to_f64(), photo: true }) }
+            continue
+        }
+        let lines: Vec<Vec<leaf.P2>> = []
+        for l in std.text.from_utf8_lossy(b).split("\n") {
+            let one: Vec<leaf.P2> = []
+            for q in l.split(" ") { let k = q.split(","); if k.len() == 2 { one.push(leaf.p2(std.num.parse_f64(k[0]) ?? 0.0, std.num.parse_f64(k[1]) ?? 0.0)) } }
+            if one.len() > 0 { lines.push(one) }
+        }
+        if lines.len() > 0 { out.push(trimmed(path, lines)) }
+    }
+    out
+}
+fn long_at(b: [u8], i: u64) -> u32 { (b[i].to_u32() << 24) | (b[i + 1].to_u32() << 16) | (b[i + 2].to_u32() << 8) | b[i + 3].to_u32() }
+
+/// Cut to what was written.
+fn trimmed(path: str, lines: Vec<Vec<leaf.P2>>) -> Sign {
+    let (x0, y0, x1, y1) = (1.0e9f64, 1.0e9f64, -1.0e9f64, -1.0e9f64)
+    for l in lines { for p in l { x0 = std.f64.min(x0, p.x); y0 = std.f64.min(y0, p.y); x1 = std.f64.max(x1, p.x); y1 = std.f64.max(y1, p.y) } }
+    let out: Vec<Vec<leaf.P2>> = []
+    for l in lines { let one: Vec<leaf.P2> = []; for p in l { one.push(leaf.p2(p.x - x0, p.y - y0)) }; out.push(one) }
+    Sign { path: path.clone(), lines: out, w: std.f64.max(x1 - x0, 1.0), h: std.f64.max(y1 - y0, 1.0) }
+}
+
+fn next_sign(store: str) -> str needs { std.sys.Fs } { for n in 1..500u64 { if !(std.sys.Fs.exists("$store/signs/$n.txt") ?? false) && !(std.sys.Fs.exists("$store/signs/$n.png") ?? false) { return "$store/signs/$n" } }; "$store/signs/500" }
+
+/// Keeps what is on the pad.
+fn Session.keep_pad(mut s: Session) needs { std.sys.Fs } {
+    let .Some(p) = s.pad.clone() else { return }
+    let n: u64 = 0
+    for l in p { n += l.len() }
+    if n < 3 { s.say("Sign in the box first, with the button held down"); return }
+    let t = ""
+    for l in p { let one = ""; for q in leaf.smooth(l) { one = "$one ${tenths(q.x)},${tenths(q.y)}" }; t = "$t${one.trim()}\n" }
+    if s.store.is_empty() { let fine: Vec<Vec<leaf.P2>> = []; for l in p { fine.push(leaf.smooth(l)) }; s.signs.push(trimmed("", fine)) } else {
+        let at = "${next_sign(s.store)}.txt"
+        let ok = try { std.sys.Fs.make_dir_all("${s.store}/signs")?; std.sys.Fs.write_atomic(at, t)?; true } catch { _ => false }
+        if !ok { s.warn("The signature couldn’t be kept"); return }
+        s.signs = read_signs(s.store)
+        for i in 0..s.signs.len() { if s.signs[i].path == at { s.sign_at = i } }
+    }
+    if s.store.is_empty() { s.sign_at = s.signs.len() - 1 }
+    s.pad = .None
+    s.rev += 1
+}
+fn tenths(v: f64) -> str { let n = (std.f64.max(v, 0.0) * 10.0).round().to_u64(); "${n / 10}.${n % 10}" }
+
+/// A photo that was picked becomes a signature.
+pub fn Session.ink_from(mut s: Session, path: str) needs { std.sys.Fs } {
+    let store = if s.store.is_empty() { "/tmp" } else { s.store.clone() }
+    let _ = (try std.sys.Fs.make_dir_all("$store/signs")).ok()
+    s.doing = "Taking the paper away…"
+    s.queue.push(.Ink { path: path.clone(), to: "${next_sign(store)}.png" })
+    s.rev += 1
+}
+
+/// Puts the chosen signature on the page one is on, to be moved from there.
+pub fn Session.put_sign(mut s: Session) {
+    if s.sign_at >= s.signs.len() { return }
+    let q = s.signs[s.sign_at].clone()
+    s.uncover()
+    let .Some((v, d)) = s.here() else { return }
+    s.mode = .Edit
+    s.tool = .None
+    let p = s.views[v].near(s.views[v].w * 0.5, s.views[v].h * 0.5)
+    let g = s.docs[d].geo(p)
+    let mid = g.seen(s.views[v].real(s.docs[d], p, s.views[v].w * 0.5, s.views[v].h * 0.5))
+    let k = std.f64.min(150.0 / q.w, 70.0 / q.h)
+    let x = mid.x - q.w * k * 0.5
+    let y = mid.y - q.h * k * 0.5
+    let m = leaf.Mark { sort: .Sign, tint: HUES[s.hue_text], size: 1.5, turn: g.turn }
+    if q.photo { m.file = q.path.clone(); m.areas = [g.real_area(leaf.area(x, y, q.w * k, q.h * k))] }
+    else { for l in q.lines { let one: Vec<leaf.P2> = []; for t in l { one.push(g.real(leaf.p2(x + t.x * k, y + t.y * k))) }; m.lines.push(one) } }
+    s.add_mark(p, m)
+    s.say("Move it with h j k l or the pointer, + and - for its size")
+}
+
+fn Session.sign_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if s.pad is .Some(p0) {
+        let p = p0.clone()
+        match k.ch {
+            ESC | 'q' => { s.pad = .None; if s.signs.len() == 0 { s.uncover() } }
+            'u' | RUBOUT => { let _ = p.try_pop(); s.pad = .Some(p) }
+            'c' | 'x' => s.pad = .Some([])
+            'i' => s.asks.push(.Pick(.Ink))
+            ENTER => s.keep_pad()
+            _ => ()
+        }
+        s.rev += 1
+        return
+    }
+    let n = s.signs.len()
+    match k.ch {
+        ESC | 'q' => s.uncover()
+        'l' | 'j' | RIGHT | DOWN | TAB => s.sign_at = round_by(s.sign_at, 1, n)
+        'h' | 'k' | LEFT | UP | BACK_TAB => s.sign_at = round_by(s.sign_at, 0 - 1, n)
+        'n' | 'a' => s.pad = .Some([])
+        'i' => s.asks.push(.Pick(.Ink))
+        'd' | 'x' => if s.sign_at < n { let p = s.signs[s.sign_at].path.clone(); if !p.is_empty() { let _ = (try std.sys.Fs.remove(p)).ok() }; let _ = s.signs.try_remove(s.sign_at); s.sign_at = 0; if s.signs.len() == 0 { s.pad = .Some([]) } }
+        ENTER | 32 => s.put_sign()
+        _ => if k.ch >= '1' && k.ch <= '9' && (k.ch - '1').to_u64() < n { s.sign_at = (k.ch - '1').to_u64(); s.put_sign() }
+    }
+    s.rev += 1
+}
+
+/// The pointer on the pad, in its points.
+pub fn Session.poke_pad(mut s: Session, how: Poke, x: f64, y: f64) {
+    let .Some(p0) = s.pad else { return }
+    let p = p0.clone()
+    let q = leaf.p2(clampf(x, 0.0, PAD_W), clampf(y, 0.0, PAD_H))
+    match how {
+        .Down => { p.push([q]); s.grab = .Draw }
+        .Move => { if !(s.grab is .Draw) { return }; let n = p.len(); if n > 0 { let l = p[n - 1].len(); if l == 0 || p[n - 1][l - 1].gap(q) > 0.7 { p[n - 1].push(q) } } }
+        .Up => s.grab = .None
+    }
+    s.pad = .Some(p)
+    s.rev += 1
+}

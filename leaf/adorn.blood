@@ -1,0 +1,118 @@
+/// A part of a page as a picture that can be shown to others: with marks, a ground, round corners and a shadow.
+namespace leaf
+
+/// What goes round a picture, in its own pixels. `back` is two colours, from the top left to the foot at the right;
+/// nothing is left clear without them.
+@derive(Copy)
+pub struct Dress { pub pad: f64 = 0.0, pub corner: f64 = 0.0, pub lift: f64 = 0.0, pub back: Option<(u32, u32)> = .None }
+
+/// What lies under a blur, in squares nobody can read through.
+fn smeared(mut i: image.Image, a: Area, each: u64) {
+    let (w, h) = (i.w.to_u64(), i.h.to_u64())
+    let x0 = std.f64.max(a.x, 0.0).to_u64()
+    let x1 = std.num.min(std.f64.max(a.x + a.w, 0.0).to_u64(), w)
+    let y0 = std.f64.max(h.to_f64() - a.y - a.h, 0.0).to_u64()
+    let y1 = std.num.min(std.f64.max(h.to_f64() - a.y, 0.0).to_u64(), h)
+    let y = y0
+    while y < y1 {
+        let x = x0
+        while x < x1 {
+            let sum: [u64; 4] = [0, 0, 0, 0]
+            let n: u64 = 0
+            for v in y..std.num.min(y + each, y1) { for u in x..std.num.min(x + each, x1) { let k = (v * w + u) * 4; for c in 0..4u64 { sum[c] += i.pixels[k + c].to_u64() }; n += 1 } }
+            if n > 0 { for v in y..std.num.min(y + each, y1) { for u in x..std.num.min(x + each, x1) { let k = (v * w + u) * 4; for c in 0..4u64 { i.pixels[k + c] = (sum[c] / n).to_u8() } } } }
+            x += each
+        }
+        y += each
+    }
+}
+
+/// The picture with its marks, dressed.
+pub fn adorn(i: image.Image, marks: [Mark], d: Dress) -> image.Image needs { Mac } {
+    let base = i.clone()
+    for m in marks { if m.sort is .Smear { for a in m.areas { smeared(mut base, a, std.num.max((std.num.min(i.w, i.h) / 60).to_u64(), 10)) } } }
+    let one = if marks.len() > 0 { mark_up(base, marks) } else { base }
+    if d.pad <= 0.0 && d.corner <= 0.0 && d.back is .None { return one }
+    let (iw, ih) = (one.w.to_f64(), one.h.to_f64())
+    let w = (iw + d.pad * 2.0).round().to_u64()
+    let h = (ih + d.pad * 2.0).round().to_u64()
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0)
+    let pool = Mac.hold()
+    let sp = srgb()
+    let ctx = Mac.canvas(mut px, w, h, 8, w * 4, sp, 1)
+    if ctx != 0 {
+        if d.back is .Some((a, b)) {
+            let parts: [f64; 8] = [red(a), green(a), blue(a), 1.0, red(b), green(b), blue(b), 1.0]
+            let at: [f64; 2] = [0.0, 1.0]
+            let g = Mac.shades(sp, parts, at, 2)
+            Mac.shade_along(ctx, g, 0.0, h.to_f64(), w.to_f64(), 0.0, 3)
+            if g != 0 { Mac.drop(g) }
+        }
+        let c = std.f64.min(d.corner, std.f64.min(iw, ih) * 0.5)
+        let shape = Mac.round(d.pad, d.pad, iw, ih, c, c, 0)
+        if d.lift > 0.0 && d.pad > 0.0 {
+            Mac.push(ctx)
+            let dark = Mac.tint(0.0, 0.0, 0.0, 0.42 * d.lift)
+            Mac.shadow(ctx, 0.0, 0.0 - d.pad * 0.16, d.pad * 0.55, dark)
+            Mac.ink(ctx, 1.0, 1.0, 1.0, 1.0)
+            Mac.trace(ctx, shape)
+            Mac.flood(ctx)
+            if dark != 0 { Mac.drop(dark) }
+            Mac.pop(ctx)
+        }
+        Mac.push(ctx)
+        Mac.trace(ctx, shape)
+        Mac.clip_to_path(ctx)
+        let img = picture(one)
+        Mac.lay(ctx, d.pad, d.pad, iw, ih, img)
+        if img != 0 { Mac.drop(img) }
+        Mac.pop(ctx)
+        if shape != 0 { Mac.drop(shape) }
+        Mac.flush(ctx)
+        Mac.drop(ctx)
+    }
+    Mac.drop(sp)
+    Mac.free(pool)
+    loosen(mut px)
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px }
+}
+
+/// Only the ink of a signature that was written on paper: the paper, shade and all, goes. Cut to what is left.
+pub fn only_ink(i: image.Image) -> Option<image.Image> {
+    let (w, h) = (i.w.to_u64(), i.h.to_u64())
+    if w < 4 || h < 4 { return .None }
+    // How light the paper is in each part of the picture: the lightest there, since ink only darkens.
+    let each = std.num.max(std.num.max(w, h) / 12, 8)
+    let cols = (w + each - 1) / each
+    let rows = (h + each - 1) / each
+    let high: Vec<f64> = Vec.filled(cols * rows, 0.0)
+    let light: Vec<f64> = Vec.filled(w * h, 1.0)
+    for y in 0..h { for x in 0..w {
+        let k = (y * w + x) * 4
+        let v = (i.pixels[k].to_f64() * 0.299 + i.pixels[k + 1].to_f64() * 0.587 + i.pixels[k + 2].to_f64() * 0.114) / 255.0
+        // Clear already: that is no ink.
+        if i.pixels[k + 3] < 20 { v = 1.0 }
+        light[y * w + x] = v
+        let c = (y / each) * cols + x / each
+        if v > high[c] { high[c] = v }
+    } }
+    let out = i.clone()
+    let (l, t, r, b) = (w, h, 0u64, 0u64)
+    for y in 0..h { for x in 0..w {
+        let c = (y / each) * cols + x / each
+        let paper = std.f64.max(high[c], 0.25)
+        let q = light[y * w + x] / paper
+        // Under two thirds of the paper it is ink; close to the paper it is nothing; between them the edge.
+        let see = std.f64.max(std.f64.min((0.80 - q) / 0.24, 1.0), 0.0)
+        let k = (y * w + x) * 4
+        out.pixels[k + 3] = (see * i.pixels[k + 3].to_f64()).round().to_u8()
+        if see > 0.35 { l = std.num.min(l, x); t = std.num.min(t, y); r = std.num.max(r, x + 1); b = std.num.max(b, y + 1) }
+    } }
+    if r <= l + 3 || b <= t + 3 { return .None }
+    let nw = r - l
+    let nh = b - t
+    let px: Vec<u8> = []
+    px.reserve(nw * nh * 4)
+    for y in t..b { let k = (y * w + l) * 4; for n in k..k + nw * 4 { px.push(out.pixels[n]) } }
+    .Some(image.Image { w: nw.to_u32(), h: nh.to_u32(), pixels: px })
+}

@@ -1,0 +1,786 @@
+/// What is open, what is chosen and what is being done: everything Tensei knows, without a window.
+namespace tensei
+
+/// What the keys go to.
+@derive(Copy, Eq)
+pub enum Mode { Home, Shelf, Read, Select, Edit, Snip, Studio, Grid, Side, Menu, Search, Hints, Help, Sure, Settings, Export, Note, Password, Welcome, Sign, Rename }
+
+/// What a list is of.
+@derive(Copy, Eq)
+pub enum Rack { Actions, Themes, Files, Orders, Docs, Lines, Words }
+
+@derive(Copy, Eq)
+pub enum Beside { Chapters, Notes }
+
+/// One line of a list. `does` is a command, or whatever the list is of.
+pub struct Row { pub label: str, pub note: str = "", pub does: str = "", pub at: u64 = 0, pub page: u64 = 0, pub before: str = "", pub after: str = "" }
+
+/// What only the window can do.
+pub enum Ask { Copy(str), CopyPic(image.Image), Open(str), Reveal(str), Pick(Picked), Print(str, str), Trash(Vec<str>), Paste, Full, Link(bool) }
+/// What a file is picked for.
+@derive(Copy, Eq)
+pub enum Picked { Read, Merge, Ink }
+
+/// What is written into the small card.
+@derive(Copy, Eq)
+pub enum For { Comment(u64, u64), Words(u64, u64), Field(u64, u64), Place(u64), Merge }
+
+/// What waits for a yes.
+pub enum Doubt { Trash(Vec<str>), Close(u64), Quit, Pages(Vec<u64>), Restore(str, str) }
+
+pub struct Set {
+    pub theme: u64 = 0
+    pub glass: bool = false
+    pub moves: bool = true
+    pub tint: bool = false
+    pub compact: bool = false
+    pub tiles: u64 = 5
+    pub thumbs: u64 = 5
+    pub flow: Flow = .Long
+    pub fit: Fit = .Auto
+    pub places: bool = true
+    pub keeps: bool = true
+}
+
+/// Letters that are chosen: from one to the other, both of them in it.
+@derive(Copy, Eq)
+pub struct Spot2 { pub page: u64 = 0, pub i: u64 = 0 }
+@derive(Copy, Eq)
+pub struct Sel { pub from: Spot2, pub to: Spot2, pub line: bool = false }
+
+/// A place that can be gone to by typing letters.
+pub struct Hint { pub word: str, pub page: u64, pub at: leaf.Area, pub link: Option<leaf.Link> = .None, pub field: Option<leaf.Field> = .None }
+
+/// Pages that were copied or cut, with the file they are in.
+pub struct Clip { pub file: leaf.File, pub geos: Vec<leaf.Geo>, pub sheet: leaf.Sheet }
+
+/// The colours marks have: the first ones are for highlights.
+pub const HUES: [u32; 8] = [0xffd84d, 0x8fe388, 0x7cc4ff, 0xff9ecb, 0xffb066, 0xc3a5ff, 0xf0443a, 0x1d1d22]
+pub const HUE_NAMES: [str; 8] = ["Yellow", "Green", "Blue", "Pink", "Orange", "Purple", "Red", "Ink"]
+
+pub struct Session {
+    pub tilde: str = ""
+    /// Where things are kept, and where the user's own file with settings is. Nothing is kept without a place for it.
+    pub store: str = ""
+    pub conf: str = ""
+    pub set: Set = Set {}
+    pub docs: Vec<Doc> = []
+    next_doc: u64 = 1
+    pub views: Vec<View> = []
+    /// How files were looked at that are open but not in sight.
+    kept: Vec<View> = []
+    pub splits: Splits
+    pub focus: u64 = 0
+    next_pane: u64 = 1
+    pub room: Box4 = Box4 {}
+    pub placed: Vec<Placed> = []
+
+    pub mode: Mode = .Home
+    /// What is under something that opened over it.
+    pub under: Mode = .Home
+    pub wait: str = ""
+    pub count: str = ""
+    pub tapes: Vec<(u32, Vec<Key>)> = []
+    pub taping: Option<u32> = .None
+    last_tape: u32 = 0
+    pub maps: Vec<(str, str)> = []
+    deep: u64 = 0
+    /// Keys that may become one of the user's own.
+    held: str = ""
+
+    pub line: Line = Line {}
+    pub rack: Rack = .Actions
+    pub rows: Vec<Row> = []
+    pub row: u64 = 0
+    pub cols: u64 = 3
+    was_theme: u64 = 0
+    told: Vec<str> = []
+
+    pub find: str = ""
+    pub hits: Vec<Hit> = []
+    pub hit: u64 = 0
+    /// The file the hits are in, and how many of its pages have been gone through.
+    pub find_doc: u64 = 0
+    find_to: u64 = 0
+    find_back: bool = false
+    /// Nothing has been found yet, and the first hit is to be gone to.
+    find_go: bool = false
+    find_from: Stop = Stop {}
+    /// The place of the hit on its page is still being read.
+    hit_waits: bool = false
+
+    pub sel: Option<Sel> = .None
+    sel_x: f64 = -1.0
+    pub hints: Vec<Hint> = []
+
+    pub tool: Option<leaf.Sort> = .None
+    pub hue_glow: u64 = 0
+    pub hue_line: u64 = 6
+    pub hue_text: u64 = 7
+    pub thick: f64 = 1.4
+    pub letters: f64 = 13.0
+    /// The mark that is being worked on: its page, and which it is there.
+    pub picked: Option<(u64, u64)> = .None
+    /// The one that is being drawn.
+    pub draft: Option<(u64, leaf.Mark)> = .None
+    pub draws: u64 = 0
+    from: leaf.P2 = leaf.P2 {}
+    pub grab: Grab = .None
+    moved: bool = false
+    /// Words were written whose room nobody knows yet.
+    to_measure: bool = false
+    /// The field of the form one is at.
+    pub field_at: Option<(u64, u64)> = .None
+    pub note_for: For = .Merge
+    fresh: bool = false
+    last_does: str = ""
+
+    /// A part of a page, as it is seen from its top left.
+    pub snip: Option<(u64, leaf.Area)> = .None
+    pub studio: Studio = Studio {}
+    pub grid: u64 = 0
+    pub grid_cols: u64 = 5
+    pub chosen: Vec<u64> = []
+    grid_from: Option<u64> = .None
+    pub clips: Vec<Clip> = []
+    pub beside: Option<Beside> = .None
+    pub side_at: u64 = 0
+    pub notes: Vec<Note> = []
+    notes_of: u64 = 0
+    pub signs: Vec<Sign> = []
+    pub sign_at: u64 = 0
+    /// What is being written with a finger or a mouse, in parts of the pad.
+    pub pad: Option<Vec<Vec<leaf.P2>>> = .None
+    pub plan: Plan = Plan {}
+    pub naming: bool = false
+    pub doubt: Doubt = .Quit
+    pub info: bool = false
+    pub help_at: u64 = 0
+    pub step_at: u64 = 0
+    pub meaning: str = ""
+
+    pub shelf: Shelf = Shelf {}
+    pub known: Vec<Paper> = []
+    pub looking: bool = false
+    looked: bool = false
+    pub recent: Vec<Place> = []
+    /// What is in the folder whose path is typed, and files from elsewhere that were opened.
+    path_rows: Vec<Row> = []
+    outside: Vec<str> = []
+    pub purpose: Picked = .Read
+
+    pub grep: str = ""
+    pub grep_turn: u64 = 0
+    grep_todo: Vec<str> = []
+    pub grep_left: u64 = 0
+    pub grep_rows: Vec<Row> = []
+    read_todo: Vec<(u64, u64)> = []
+    pub read_left: u64 = 0
+
+    pub note: str = ""
+    pub bad: bool = false
+    pub doing: str = ""
+    pub asks: Vec<Ask> = []
+    queue: Vec<Job> = []
+    out: Vec<u64> = []
+    /// Points a second, when it scrolls by itself.
+    pub auto: f64 = 0.0
+    pub calm: bool = false
+    pub present: bool = false
+    /// The screen is dark while something is said.
+    pub dark: bool = false
+    before: Option<View> = .None
+    pub linked: bool = false
+    pub quit: bool = false
+    /// Once it is saved, the file is closed, or everything.
+    leaving: bool = false
+    leaving_all: bool = false
+    /// A page to go to once a file is open.
+    goes: Option<(u64, u64)> = .None
+    pub rev: u64 = 1
+    pub now: u64 = 0
+}
+
+/// One of the marks of a file, for the list of them. `old` are those that were in it when it was opened.
+pub struct Note { pub page: u64, pub at: u64, pub old: bool, pub sort: str, pub tint: u32, pub quote: str, pub text: str, pub y: f64 }
+
+pub fn new_session() -> Session { Session { splits: Splits.new(0) } }
+
+pub fn Session.say(mut s: Session, t: str) { s.note = t.clone(); s.bad = false; s.rev += 1 }
+pub fn Session.warn(mut s: Session, t: str) { s.note = t.clone(); s.bad = true; s.rev += 1 }
+
+/// Which file and which view the keys go to.
+pub fn Session.vi(s: Session) -> Option<u64> { for i in 0..s.views.len() { if s.views[i].pane == s.focus { return .Some(i) } }; .None }
+pub fn Session.doc_no(s: Session, id: u64) -> Option<u64> { for i in 0..s.docs.len() { if s.docs[i].id == id { return .Some(i) } }; .None }
+pub fn Session.di(s: Session) -> Option<u64> { if s.vi() is .Some(v) { s.doc_no(s.views[v].doc) } else { .None } }
+/// Both, once the pages are known.
+pub fn Session.here(s: Session) -> Option<(u64, u64)> { if s.vi() is .Some(v) { if s.doc_no(s.views[v].doc) is .Some(d) { if s.docs[d].ready && s.views[v].pages.len() > 0 { return .Some((v, d)) } } }; .None }
+pub fn Session.page(s: Session) -> u64 { if s.here() is .Some((v, d)) { std.num.min(s.views[v].here(), std.num.max(s.docs[d].len(), 1) - 1) } else { 0 } }
+
+/// What is under whatever is open over it.
+pub fn Session.base(s: Session) -> Mode { if s.over() { s.under } else { s.mode } }
+pub fn Session.over(s: Session) -> bool { s.mode is .Menu | .Search | .Help | .Sure | .Settings | .Export | .Note | .Password | .Rename | .Sign }
+/// Whether a file is what is seen.
+pub fn Session.reading(s: Session) -> bool { !(s.base() is .Home | .Shelf | .Welcome | .Studio) && s.docs.len() > 0 }
+
+pub fn Session.cover(mut s: Session, m: Mode) { if !s.over() { s.under = s.mode }; s.mode = m; s.wait = ""; s.count = ""; s.rev += 1 }
+pub fn Session.uncover(mut s: Session) { if s.over() { s.mode = s.under }; if s.docs.len() == 0 && !(s.mode is .Home | .Shelf | .Welcome) { s.mode = .Home }; s.line = Line {}; s.naming = false; s.rev += 1 }
+
+/// Every pane gets its place, and every page in it.
+pub fn Session.fit(mut s: Session) {
+    s.placed = s.splits.place(s.room, 1.0)
+    for i in 0..s.views.len() {
+        for p in s.placed { if p.pane == s.views[i].pane { s.views[i].w = p.at.w; s.views[i].h = p.at.h } }
+        if s.doc_no(s.views[i].doc) is .Some(d) { s.views[i].settle(s.docs[d]) }
+    }
+}
+pub fn Session.pane_box(s: Session, pane: u64) -> Box4 { for p in s.placed { if p.pane == pane { return p.at } }; s.room }
+
+// ---------------------------------------------------------------- files
+
+fn stamp_of(path: str) -> (u64, u64) needs { std.sys.Fs } { let st = (try std.sys.Fs.stat(path)).ok(); if st is .Some(x) { (x.len, x.modified.ns.to_u64()) } else { (0, 0) } }
+
+pub fn Session.full(s: Session, path: str) -> str { if path == "~" { s.tilde.clone() } else if path.starts_with("~/") { "${s.tilde}${path[1..]}" } else { path.clone() } }
+pub fn Session.short(s: Session, path: str) -> str { if !s.tilde.is_empty() && path.starts_with(s.tilde) { "~${path[s.tilde.len()..]}" } else { path.clone() } }
+
+/// The file a link stands for: saving would put a file in the place of the link otherwise.
+fn behind(path: str) -> str needs { std.sys.Fs } {
+    let p = path.clone()
+    for _ in 0..8u64 { if (try std.sys.Fs.read_link(p)).ok() is .Some(to) { p = std.path.normalize(if to.starts_with("/") { to.clone() } else { std.path.join(folder_of(p), to) }) } else { break } }
+    p
+}
+
+/// Opens files, and shows the last of them. A folder is shown in the library.
+pub fn Session.open(mut s: Session, paths: Vec<str>) needs { std.sys.Fs } {
+    let shown = false
+    for q in paths {
+        let p = behind(std.path.normalize(s.full(q)))
+        let st = (try std.sys.Fs.stat(p)).ok()
+        let .Some(x) = st else { s.warn("There is nothing at ${s.short(p)}"); continue }
+        if x.kind is .Dir { s.go_shelf(p); shown = true; continue }
+        if !is_pdf(p) { s.warn("Tensei only opens PDFs"); continue }
+        s.open_one(p)
+        shown = true
+    }
+    if shown { s.rev += 1 }
+}
+
+fn Session.open_one(mut s: Session, p: str) needs { std.sys.Fs } {
+    for i in 0..s.docs.len() { if s.docs[i].path == p { let id = s.docs[i].id; s.show(id); return } }
+    let (size, when) = stamp_of(p)
+    let id = s.next_doc
+    s.next_doc += 1
+    let d = Doc { id, path: p.clone(), name: name_of(p), facts: leaf.Facts {}, size, when }
+    d.files.push(leaf.File { path: p.clone(), stamp: when })
+    for q in s.recent { if q.path == p { d.back = .Some(q.clone()) } }
+    s.queue.push(.Facts { doc: id, nth: 0, file: d.files[0].clone() })
+    s.docs.push(move d)
+    s.show(id)
+}
+
+/// Shows a file in the pane the keys go to.
+pub fn Session.show(mut s: Session, id: u64) {
+    if s.vi() is .Some(v) {
+        if s.views[v].doc == id { s.to_reading(); return }
+        let old = s.views[v].clone()
+        s.stow(old)
+        let _ = s.views.try_remove(v)
+    }
+    let now: Option<View> = .None
+    for i in 0..s.kept.len() { if s.kept[i].doc == id { now = .Some(s.kept[i].clone()) } }
+    if now is .None { for q in s.views { if q.doc == id { now = .Some(q.clone()) } } }
+    let v = if now is .Some(k) { k.like(s.focus) } else { View { pane: s.focus, doc: id, flow: s.set.flow, fit: s.set.fit } }
+    s.views.push(move v)
+    s.to_reading()
+    s.sel = .None
+    s.picked = .None
+    s.fit()
+}
+
+fn Session.stow(mut s: Session, v: View) {
+    let next: Vec<View> = []
+    for k in s.kept { if k.doc != v.doc { next.push(k.clone()) } }
+    next.push(v.clone())
+    s.kept = move next
+}
+
+fn Session.to_reading(mut s: Session) {
+    if s.over() { s.uncover() }
+    s.mode = .Read
+    s.grid = s.page()
+    s.rev += 1
+    if s.di() is .Some(d) { if s.docs[d].locked { s.line = Line {}; s.under = .Read; s.mode = .Password } }
+}
+
+/// Reads a file anew that somebody else has changed.
+pub fn Session.reload(mut s: Session, i: u64) needs { std.sys.Fs } {
+    let p = s.docs[i].path.clone()
+    let (size, when) = stamp_of(p)
+    s.docs[i].size = size
+    s.docs[i].when = when
+    s.docs[i].files = [leaf.File { path: p, pass: s.docs[i].pass.clone(), stamp: when }]
+    s.docs[i].fresh_start()
+    s.queue.push(.Facts { doc: s.docs[i].id, nth: 0, file: s.docs[i].files[0].clone() })
+}
+
+/// Forgets all that was known of the pages.
+pub fn Doc.fresh_start(mut d: Doc) {
+    d.undo = []
+    d.redo = []
+    d.dirty = false
+    d.leaves = []
+    d.words = []
+    d.olds = []
+    d.read = 0
+    d.going = 0
+    d.asked = false
+    d.part = .None
+    d.rev += 1
+}
+
+/// Looks whether files have changed. Now and then.
+pub fn Session.tend(mut s: Session) needs { std.sys.Fs } {
+    for i in 0..s.docs.len() {
+        if !s.docs[i].ready || s.docs[i].saving { continue }
+        let (size, when) = stamp_of(s.docs[i].path)
+        if when == 0 || when == s.docs[i].when && size == s.docs[i].size { continue }
+        if s.docs[i].dirty { s.docs[i].when = when; s.docs[i].size = size; s.warn("“${s.docs[i].name}” was changed by another program. :reload takes that, ⌘S keeps yours"); continue }
+        s.reload(i)
+        s.say("Read again: it has changed")
+    }
+}
+
+/// Closes the file in this pane, unless something would be lost.
+pub fn Session.close(mut s: Session, sure: bool) needs { std.sys.Fs } {
+    let .Some(d) = s.di() else { return }
+    let id = s.docs[d].id
+    let elsewhere = false
+    for v in s.views { if v.doc == id && v.pane != s.focus { elsewhere = true } }
+    if s.splits_open() { s.close_pane(); if elsewhere { return } }
+    if s.docs[d].dirty && !sure { s.doubt = .Close(id); s.cover(.Sure); return }
+    s.drop_doc(id)
+}
+
+fn Session.drop_doc(mut s: Session, id: u64) needs { std.sys.Fs } {
+    s.note_place(id)
+    if s.doc_no(id) is .Some(d) { let _ = s.docs.try_remove(d) }
+    let kept: Vec<View> = []
+    for k in s.kept { if k.doc != id { kept.push(k.clone()) } }
+    s.kept = move kept
+    let bare: Vec<u64> = []
+    for v in s.views { if v.doc == id { bare.push(v.pane) } }
+    for p in bare {
+        for i in 0..s.views.len() { if s.views[i].pane == p { let _ = s.views.try_remove(i); break } }
+        // Another open file takes its place, or the pane goes.
+        if s.docs.len() > 0 && p == s.focus { let next = s.docs[s.docs.len() - 1].id; s.show(next) }
+        else if s.splits.drop(p) { if s.focus == p { if s.views.len() > 0 { s.focus = s.views[0].pane } } }
+    }
+    if s.docs.len() == 0 { s.splits = Splits.new(0); s.focus = 0; s.views = []; s.go_home() }
+    s.sel = .None
+    s.picked = .None
+    s.fit()
+    s.rev += 1
+}
+
+pub fn Session.splits_open(s: Session) -> bool { s.views.len() > 1 }
+
+pub fn Session.split(mut s: Session, down: bool) {
+    let .Some(v) = s.vi() else { return }
+    if s.views.len() >= 6 { s.say("Six are enough"); return }
+    let p = s.next_pane
+    s.next_pane += 1
+    s.splits.cut(s.focus, p, down)
+    s.views.push(s.views[v].like(p))
+    s.focus = p
+    s.fit()
+    s.rev += 1
+}
+pub fn Session.close_pane(mut s: Session) {
+    let .Some(v) = s.vi() else { return }
+    if !s.splits_open() { return }
+    let old = s.views[v].clone()
+    let next = neighbour(s.placed, s.focus, .Left) ?? neighbour(s.placed, s.focus, .Up) ?? neighbour(s.placed, s.focus, .Right) ?? neighbour(s.placed, s.focus, .Down) ?? s.focus
+    s.stow(old)
+    let _ = s.views.try_remove(v)
+    let _ = s.splits.drop(s.focus)
+    s.focus = next
+    if s.vi() is .None && s.views.len() > 0 { s.focus = s.views[0].pane }
+    s.fit()
+    s.rev += 1
+}
+pub fn Session.go_pane(mut s: Session, w: Way) { if neighbour(s.placed, s.focus, w) is .Some(p) { s.focus_on(p) } }
+pub fn Session.focus_on(mut s: Session, p: u64) { if p == s.focus { return }; s.focus = p; s.sel = .None; s.picked = .None; s.hits = []; s.find_to = 0; s.rev += 1; if s.mode is .Select { s.mode = .Read } }
+
+pub fn Session.go_home(mut s: Session) needs { std.sys.Fs } {
+    if s.over() { s.uncover() }
+    s.mode = .Home
+    s.info = false
+    s.ask_files()
+}
+
+pub fn Session.go_shelf(mut s: Session, dir: str) needs { std.sys.Fs } {
+    if s.over() { s.uncover() }
+    s.shelf.sift = ""
+    if !s.shelf.look(dir) { s.warn("${s.short(dir)} can’t be looked into"); return }
+    s.mode = .Shelf
+    s.shelf.at = 0
+    if s.di() is .Some(d) { for i in 0..s.shelf.shown.len() { if s.shelf.all[s.shelf.shown[i]].path == s.docs[d].path { s.shelf.at = i } } }
+    for p in s.recent { for q in mut s.shelf.all { if q.path == p.path && p.pages > 0 { q.far = std.num.max(p.page * 100 / p.pages, 1); q.pages = p.pages } } }
+    s.rev += 1
+}
+
+// ---------------------------------------------------------------- what comes back
+
+/// Takes in what a worker has done.
+pub fn Session.arrive(mut s: Session, move q: Done) needs { std.sys.Fs } {
+    s.rev += 1
+    match move q {
+        .Facts { doc, nth, facts } => s.take_facts(doc, nth, facts)
+        .Pic { .. } | .Cover { .. } => ()
+        .Text { doc, key, text } => { s.off(std.hash.xxh64("t$doc", key)); if s.doc_no(doc) is .Some(d) { s.docs[d].learn(key, text.clone(), s.now) }; if s.mode is .Hints { s.make_hints() }; if s.hit_waits { s.see_hit() } }
+        .Words { doc, nth, from, all, olds } => {
+            if s.doc_no(doc) is .Some(d) {
+                if nth == 0 && !(from > s.docs[d].words.len()) {
+                    for i in 0..all.len() { if from + i < s.docs[d].words.len() { s.docs[d].words[from + i] = .Some(all[i].clone()); s.docs[d].olds[from + i] = olds[i].clone() } }
+                    s.docs[d].read = std.num.max(s.docs[d].read, from + all.len())
+                }
+                if s.find_doc == doc { s.look_on() }
+                if s.beside is .Some(.Notes) { s.list_notes() }
+            }
+        }
+        .Trim { doc, part } => if s.doc_no(doc) is .Some(d) { s.docs[d].part = .Some(part ?? [0.0, 0.0, 1.0, 1.0]); s.fit() }
+        .Saved { doc, to, done, here, asked } => s.take_saved(doc, to, done, here, asked)
+        .Wrote { to, n, why } => { s.doing = ""; if why.is_empty() { s.say(if n > 1 { "$n files made in ${s.short(folder_of(to))}" } else { "Made ${name_of(to)}" }); s.look_again() } else { s.warn("Nothing was made: $why") } }
+        .Read { doc, nth, page, words } => s.take_read(doc, nth, page, words)
+        .Shot { pic, copy, k } => {
+            s.doing = ""
+            let .Some(i) = pic else { s.warn("The page couldn’t be drawn"); return }
+            if copy { s.asks.push(.CopyPic(i.clone())); s.say("Copied as a picture, ${i.w} × ${i.h}") } else { s.begin_studio(i.clone(), k) }
+        }
+        .Dressed { pic, turn, to, why } => s.take_dressed(pic, turn, to, why)
+        .Look { all } => {
+            s.known = all.clone()
+            s.looking = false
+            if s.mode is .Menu && s.rack is .Files || s.mode is .Home { s.list() }
+        }
+        .Grep { turn, path, found, n } => {
+            if turn != s.grep_turn { return }
+            s.grep_left -= std.num.min(s.grep_left, 1)
+            for f in found { s.grep_rows.push(Row { label: f.it.clone(), before: f.before.clone(), after: f.after.clone(), note: bare(name_of(path)), does: path.clone(), page: f.page }) }
+            let _ = n
+            if s.mode is .Menu && s.rack is .Words { s.rows = s.grep_rows.clone() }
+        }
+        .Meaning { word, said } => { s.doing = ""; if said.is_empty() { s.say("No dictionary knows “$word”") } else { s.meaning = "$word\n${senses(said)}"; s.help_at = 0 } }
+        .Ink { to, ok } => { s.doing = ""; if ok { s.signs = read_signs(s.store); s.sign_at = std.num.max(s.signs.len(), 1) - 1; s.pad = .None; s.say("The paper is gone, the ink stays") } else { s.warn("There is no signature to be seen in that picture") }; let _ = to }
+    }
+}
+
+fn Session.off(mut s: Session, k: u64) { for i in 0..s.out.len() { if s.out[i] == k { let _ = s.out.try_remove(i); return } } }
+
+fn Session.take_facts(mut s: Session, doc: u64, nth: u64, facts: leaf.Facts) needs { std.sys.Fs } {
+    let .Some(i) = s.doc_no(doc) else { return }
+    if nth > 0 {
+        // Pages of another file that are to be put in.
+        s.doing = ""
+        if facts.pages.len() == 0 { s.warn(if facts.locked { "That file is locked with a password" } else { "That file can’t be read" }); let _ = s.docs[i].files.try_remove(nth); return }
+        while s.docs[i].geos.len() <= nth { s.docs[i].geos.push([]) }
+        s.docs[i].geos[nth] = facts.pages.clone()
+        s.docs[i].keep()
+        let n = facts.pages.len()
+        for p in 0..n { s.docs[i].sheets.push(leaf.Sheet { file: nth, page: p }) }
+        s.fit()
+        s.say("$n pages of ${name_of(s.docs[i].files[nth].path)} put after the last one")
+        return
+    }
+    s.docs[i].locked = facts.locked
+    s.docs[i].bad = facts.bad || !facts.locked && facts.pages.len() == 0
+    if s.docs[i].locked {
+        if !s.docs[i].pass.is_empty() { s.warn("That isn’t the password") }
+        if s.di() is .Some(q) { if q == i { s.line = Line {}; s.under = .Read; s.mode = .Password } }
+        return
+    }
+    if s.docs[i].bad { s.warn("“${s.docs[i].name}” can’t be read. It may be damaged"); return }
+    if s.mode is .Password { s.uncover() }
+    let n = facts.pages.len()
+    s.docs[i].geos = [facts.pages.clone()]
+    s.docs[i].sheets = []
+    for p in 0..n { s.docs[i].sheets.push(leaf.Sheet { page: p }) }
+    s.docs[i].words = Vec.filled(n, .None)
+    s.docs[i].olds = Vec.filled(n, [])
+    s.docs[i].facts = facts.clone()
+    let again = s.docs[i].ready
+    s.docs[i].ready = true
+    s.docs[i].rev += 1
+    if s.docs[i].back is .Some(b) {
+        if !again {
+            s.docs[i].spots = b.spots.clone()
+            for v in mut s.views { if v.doc == doc { v.flow = flow_of(b.flow); v.fit = fit_of(b.fit); v.zoom = b.zoom; v.trim = b.trim } }
+        }
+        s.fit()
+        if !again && s.set.places { for v in mut s.views { if v.doc == doc { v.put(Stop { page: std.num.min(b.page, n - 1), down: b.y }) } } }
+    }
+    for v in s.views { if v.doc == doc && v.trim { s.ask_trim(i); break } }
+    s.fit()
+    if s.goes is .Some((id, p)) { if id == doc { s.goes = .None; s.go_page(p); let w = s.grep.clone(); if !w.is_empty() { s.search_for(w, false) } } }
+    if s.mode is .Read && s.di() is .Some(q) && q == i { s.docs[i].asked = true }
+    s.note_recent(doc)
+}
+
+/// Asks how much of the pages is margin.
+fn Session.ask_trim(mut s: Session, i: u64) {
+    if s.docs[i].part is .Some(_) || s.docs[i].len() == 0 { return }
+    let n = s.docs[i].geos[0].len()
+    let few: Vec<(u64, leaf.Geo)> = []
+    // The first page is often a cover. A few from all over the file say the most.
+    for k in 0..12u64 { let p = std.num.min(k * n / 12 + (if n > 12 { 1 } else { 0 }), n - 1); if few.len() == 0 || few[few.len() - 1].0 != p { few.push((p, s.docs[i].geos[0][p])) } }
+    s.queue.push(.Trim { doc: s.docs[i].id, file: s.docs[i].files[0].clone(), pages: move few })
+}
+
+// ---------------------------------------------------------------- writing
+
+/// Writes the file with everything that was done to it. How it was before is kept the first time.
+pub fn Session.save(mut s: Session, to: str, how: leaf.Press) needs { std.sys.Fs } {
+    let .Some(i) = s.di() else { return }
+    if !s.docs[i].ready || s.docs[i].saving { return }
+    let path = if to.is_empty() { s.docs[i].path.clone() } else { std.path.normalize(s.full(to)) }
+    if !is_pdf(path) { path = "$path.pdf" }
+    let here = path == s.docs[i].path
+    if here && !s.docs[i].dirty && how.press == 0 && how.limit == 0 { s.say("Nothing to save"); return }
+    if here && s.docs[i].files[0].path == s.docs[i].path && !s.store.is_empty() && s.set.keeps {
+        let was = s.keep_copy(s.docs[i].path)
+        if was.is_empty() { s.warn("The original couldn’t be kept, so nothing was written. :set keep off does without"); return }
+        // From now on its pages come from the copy, so that all of it can still be undone.
+        s.docs[i].files[0] = leaf.File { path: was, pass: s.docs[i].pass.clone(), stamp: s.docs[i].when }
+    }
+    s.docs[i].saving = true
+    s.docs[i].saved_rev = s.docs[i].rev
+    s.doing = if how.press > 0 || how.limit > 0 { "Making it smaller…" } else { "Saving…" }
+    s.queue.push(.Save { doc: s.docs[i].id, files: s.docs[i].files.clone(), sheets: s.docs[i].sheets.clone(), to: path, how: leaf.Press { firm: here, ..how }, here })
+    s.rev += 1
+}
+
+/// Puts a copy of a file away before it is changed. Says where.
+fn Session.keep_copy(s: Session, path: str) -> str needs { std.sys.Fs } {
+    let dir = "${s.store}/originals"
+    let at = "$dir/${std.hash.xxh64(path, s.now)}-${name_of(path)}"
+    let b = (try std.sys.Fs.read(path)).ok()
+    let .Some(q) = move b else { return "" }
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(at, q)?; let _ = std.sys.Fs.write_atomic("$at.from", path)?; at } catch { _ => "" }
+}
+
+fn Session.take_saved(mut s: Session, doc: u64, to: str, done: leaf.Written, here: bool, asked: u64) needs { std.sys.Fs } {
+    s.doing = ""
+    if s.doc_no(doc) is .Some(i) {
+        s.docs[i].saving = false
+        if done.why.is_empty() && here {
+            let (size, when) = stamp_of(to)
+            s.docs[i].size = size
+            s.docs[i].when = when
+            if s.docs[i].rev == s.docs[i].saved_rev { s.docs[i].dirty = false }
+            if s.docs[i].files[0].path == to { s.reload(i) }
+        }
+    }
+    if done.short && here { s.leaving = false; s.warn("Not saved: ${weight(done.size)} is as small as it gets, not ${weight(asked)}. gx makes a copy that small"); return }
+    if !done.why.is_empty() { s.leaving = false; s.warn("It wasn’t saved: ${done.why}"); return }
+    let size = weight(done.size)
+    if done.short { s.warn("$size is as small as it gets; ${weight(asked)} isn’t to be had") }
+    else if asked > 0 && done.flat { s.say("${if here { "Saved" } else { name_of(to) }}, $size. Its pages had to become pictures for that") }
+    else if here { let sealed = if s.doc_no(doc) is .Some(i) { !s.docs[i].pass.is_empty() } else { false }; s.say(if sealed { "Saved, $size. The Mac locks it with 128 bits" } else { "Saved, $size" }) } else { s.say("Made ${name_of(to)}, $size") }
+    s.look_again()
+    if s.leaving { s.leaving = false; if s.leaving_all { s.leave(false) } else { s.drop_doc(doc) } }
+}
+
+fn Session.look_again(mut s: Session) needs { std.sys.Fs } { if s.mode is .Shelf { let d = s.shelf.dir.clone(); let _ = s.shelf.look(d) } }
+
+/// Ends Tensei, unless something would be lost.
+pub fn Session.leave(mut s: Session, sure: bool) needs { std.sys.Fs } {
+    if !sure { for i in 0..s.docs.len() { if s.docs[i].dirty { let id = s.docs[i].id; s.show(id); s.doubt = .Quit; s.cover(.Sure); return } } }
+    for d in s.docs.clone() { s.note_place(d.id) }
+    s.write_state()
+    s.quit = true
+}
+
+// ---------------------------------------------------------------- what is still to be done
+
+/// The next job that somebody waits for.
+pub fn Session.wants(mut s: Session) -> Option<Job> {
+    if s.queue.len() > 0 { return s.queue.try_remove(0) }
+    // The letters of what is in sight, and of the page after it.
+    for v in s.views {
+        let .Some(d) = s.doc_no(v.doc) else { continue }
+        if !s.docs[d].ready { continue }
+        for (i, _) in v.seen(120.0) {
+            if i >= s.docs[d].len() { continue }
+            let k = s.docs[d].text_key(i)
+            if s.docs[d].leaf_at(i) is .Some(n) { s.docs[d].leaves[n].last = s.now; continue }
+            let mark = std.hash.xxh64("t${s.docs[d].id}", k)
+            if s.out.contains(mark) { continue }
+            s.out.push(mark)
+            return .Some(.Text { doc: s.docs[d].id, key: k, file: s.docs[d].file(i), page: s.docs[d].sheets[i].page })
+        }
+    }
+    .None
+}
+
+/// What can wait until nobody waits for anything else.
+pub fn Session.later(mut s: Session) -> Option<Job> {
+    if s.grep_todo.len() > 0 { let q = s.grep_todo.try_remove(0); let .Some(p) = move q else { return .None }; return .Some(.Grep { turn: s.grep_turn, path: p, want: s.grep.clone() }) }
+    if s.read_todo.len() > 0 {
+        let (id, p) = s.read_todo[0]
+        let _ = s.read_todo.try_remove(0)
+        if s.doc_no(id) is .Some(d) { if p < s.docs[d].len() { let sh = s.docs[d].sheets[p].clone(); let g = s.docs[d].geos[sh.file][sh.page]; return .Some(.Read { doc: id, nth: sh.file, file: s.docs[d].files[sh.file].clone(), page: sh.page, geo: g, sheet: leaf.Sheet { page: sh.page } }) } }
+    }
+    let .Some(d) = s.di() else { return .None }
+    if !s.docs[d].ready { return .None }
+    let n = s.docs[d].words.len()
+    if s.docs[d].going < n {
+        let a = s.docs[d].going
+        let b = std.num.min(a + 16, n)
+        s.docs[d].going = b
+        return .Some(.Words { doc: s.docs[d].id, nth: 0, file: s.docs[d].files[0].clone(), from: a, to: b })
+    }
+    .None
+}
+
+/// Whether anything is still on its way that the keys may wait for.
+pub fn Session.busy(s: Session) -> bool { s.queue.len() > 0 || s.grep_left > 0 || s.read_left > 0 }
+
+/// Does everything at once, here: for tests, and for pictures of the window.
+pub fn Session.work_now(mut s: Session, mut desk: leaf.Desk) needs { leaf.Mac, std.sys.Fs } {
+    for _ in 0..4000u64 {
+        let j = s.wants()
+        if j is .None { j = s.later() }
+        let .Some(q) = move j else { break }
+        let r = work(mut desk, move q)
+        s.arrive(move r)
+        s.fit()
+    }
+}
+
+// ---------------------------------------------------------------- what is remembered
+
+fn Session.note_recent(mut s: Session, id: u64) needs { std.sys.Fs } { s.note_place(id); s.write_places() }
+
+/// Remembers where one is in a file.
+pub fn Session.note_place(mut s: Session, id: u64) {
+    let .Some(d) = s.doc_no(id) else { return }
+    if !s.docs[d].ready { return }
+    let v: Option<View> = .None
+    for q in s.views { if q.doc == id { v = .Some(q.clone()) } }
+    if v is .None { for q in s.kept { if q.doc == id { v = .Some(q.clone()) } } }
+    let .Some(w) = v else { return }
+    let at = w.stop()
+    let p = Place { path: s.docs[d].path.clone(), page: at.page, y: at.down, flow: flow_word(w.flow), fit: fit_word(w.fit), zoom: w.zoom, trim: w.trim, spots: s.docs[d].spots.clone(), pages: s.docs[d].len() }
+    let next: Vec<Place> = [p.clone()]
+    for q in s.recent { if q.path != p.path && next.len() < 400 { next.push(q.clone()) } }
+    s.recent = move next
+}
+
+pub fn Session.write_places(s: Session) needs { std.sys.Fs } {
+    if s.store.is_empty() { return }
+    let out = ""
+    for p in s.recent {
+        if fleeting(p.path) { continue }
+        let marks = ""
+        for q in p.spots { marks = "$marks ${q.name}:${q.page}:${q.y}" }
+        out = "$out${p.page}\t${p.y}\t${p.flow}\t${p.fit}\t${p.zoom}\t${p.trim}\t${p.pages}\t${marks.trim()}\t${p.path}\n"
+    }
+    let _ = (try { std.sys.Fs.make_dir_all(s.store)?; std.sys.Fs.write_atomic("${s.store}/places", out)? }).ok()
+}
+
+pub fn read_places(store: str) -> Vec<Place> needs { std.sys.Fs } {
+    let out: Vec<Place> = []
+    if store.is_empty() { return out }
+    let text: str = std.text.from_utf8_lossy(std.sys.Fs.read("$store/places") ?? [])
+    for l in text.split("\n") {
+        let w = l.split("\t")
+        if w.len() < 9 { continue }
+        let spots: Vec<Spot> = []
+        for q in w[7].split(" ") { let k = q.split(":"); if k.len() == 3 { spots.push(Spot { name: std.num.parse_u32(k[0]) ?? 0, page: std.num.parse_u64(k[1]) ?? 0, y: std.num.parse_f64(k[2]) ?? 0.0 }) } }
+        out.push(Place { page: std.num.parse_u64(w[0]) ?? 0, y: std.num.parse_f64(w[1]) ?? 0.0, flow: w[2].clone(), fit: w[3].clone(), zoom: std.num.parse_f64(w[4]) ?? 1.0, trim: w[5] == "true", pages: std.num.parse_u64(w[6]) ?? 0, spots, path: w[8].clone() })
+    }
+    out
+}
+
+pub fn Session.write_state(s: Session) needs { std.sys.Fs } {
+    s.write_places()
+    if s.store.is_empty() { return }
+    let q = s.set.clone()
+    let out = "theme ${THEMES[q.theme].id}\nglass ${q.glass}\nmotion ${q.moves}\ntint ${q.tint}\ncompact ${q.compact}\ntiles ${q.tiles}\nthumbs ${q.thumbs}\nview ${flow_word(q.flow)}\nfit ${fit_word(q.fit)}\nplaces ${q.places}\nkeep ${q.keeps}\nsort ${s.shelf.order}\nfolder ${s.shelf.dir}\nwelcomed true\nhighlight ${s.hue_glow}\nline ${s.hue_line}\n"
+    let _ = (try { std.sys.Fs.make_dir_all(s.store)?; std.sys.Fs.write_atomic("${s.store}/state", out)? }).ok()
+}
+
+/// Reads what was kept, and says whether Tensei has been here before.
+pub fn Session.read_state(mut s: Session, store: str) -> bool needs { std.sys.Fs } {
+    s.store = store.clone()
+    let seen = false
+    let text: str = std.text.from_utf8_lossy(std.sys.Fs.read("$store/state") ?? [])
+    for l in text.split("\n") {
+        if l == "welcomed true" { seen = true; continue }
+        if l.starts_with("sort ") { s.shelf.order = l[5..].clone(); continue }
+        if l.starts_with("folder ") { s.shelf.dir = l[7..].clone(); continue }
+        if l.starts_with("highlight ") { s.hue_glow = std.num.min(std.num.parse_u64(l[10..].clone()) ?? 0, 7); continue }
+        if l.starts_with("line ") { s.hue_line = std.num.min(std.num.parse_u64(l[5..].clone()) ?? 6, 7); continue }
+        let _ = s.set_one(l)
+    }
+    s.recent = read_places(store)
+    s.signs = read_signs(store)
+    s.note = ""
+    s.bad = false
+    seen
+}
+
+/// Reads the user's own file: every line of it is a command.
+pub fn Session.read_rc(mut s: Session, dir: str) needs { std.sys.Fs } {
+    s.conf = "$dir/tenseirc"
+    let text: str = std.text.from_utf8_lossy(std.sys.Fs.read(s.conf) ?? [])
+    for l in text.split("\n") {
+        let t = l.trim()
+        if t.is_empty() || t.starts_with("#") || t.starts_with("\"") { continue }
+        s.run(if t.starts_with(":") { t[1..].clone() } else { t.clone() })
+    }
+}
+
+/// `name value`, as in the file with the settings. False when there is no such setting.
+pub fn Session.set_one(mut s: Session, l: str) -> bool {
+    let w = l.trim().split(" ")
+    if w.len() < 2 { return false }
+    let v = l.trim()[w[0].len()..].clone().trim()
+    let on = v == "true" || v == "on" || v == "yes" || v == "1"
+    match w[0] {
+        "theme" => if theme_at(v) is .Some(t) { s.set.theme = t } else { return false }
+        "glass" => s.set.glass = on
+        "motion" => s.set.moves = on
+        "tint" => s.set.tint = on
+        "compact" => s.set.compact = on
+        "tiles" => s.set.tiles = std.num.clamp(std.num.parse_u64(v) ?? 5, 2, 9)
+        "thumbs" => s.set.thumbs = std.num.clamp(std.num.parse_u64(v) ?? 5, 2, 10)
+        "view" => s.set.flow = flow_of(v)
+        "fit" => s.set.fit = fit_of(v)
+        "places" => s.set.places = on
+        "keep" => s.set.keeps = on
+        _ => return false
+    }
+    s.rev += 1
+    true
+}
+
+/// A dictionary gives its answer in one long line. Every sense goes on a line of its own.
+pub fn senses(t: str) -> str {
+    let out = ""
+    let next: u64 = 1
+    let last = ""
+    for w in t.split(" ") {
+        if w.is_empty() { continue }
+        let ended = last.ends_with(".") || last.ends_with("]") || last.ends_with(")")
+        let kind = w == "noun" || w == "verb" || w == "adjective" || w == "adverb" || w == "preposition" || w == "conjunction" || w == "pronoun" || w == "exclamation"
+        let head = w == "PHRASES" || w == "ORIGIN" || w == "DERIVATIVES" || w == "PHRASAL"
+        if head || kind && (ended || last == "|") { out = "$out\n\n"; next = 1 }
+        else if w == "•" { out = "$out\n   " }
+        else if w == "$next" && (ended || next == 1 && !last.is_empty()) { out = "$out\n"; next += 1 }
+        else if !last.is_empty() { out = "$out " }
+        out = "$out$w"
+        last = w.clone()
+    }
+    out
+}

@@ -1,0 +1,23 @@
+/// Moving files to the bin, and starting other programs.
+namespace tensei
+
+/// Says which of them went.
+pub fn throw_away(paths: [str]) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let gone: Vec<str> = []
+    for p in paths {
+        let ok = (std.sys.Fs.exists("/usr/bin/trash") ?? false) && ran(["/usr/bin/trash", p.clone()])
+            || ran(["/usr/bin/osascript", "-e", "on run a", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of a) as alias)", "-e", "end run", p.clone()])
+        if ok && !(std.sys.Fs.exists(p) ?? true) { gone.push(p.clone()) }
+    }
+    gone
+}
+
+pub fn ran(line: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(line[0])
+    for i in 1..line.len() { std.sys.arg(mut c, line[i]) }
+    c.timeout_ns = 8_000_000_000
+    try {
+        let _ = std.sys.Process.run(c)?
+        true
+    } catch { _ => false }
+}

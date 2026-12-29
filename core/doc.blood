@@ -1,0 +1,335 @@
+/// An open PDF: the pages as they are to be, what was done to them, and the letters on them.
+namespace tensei
+
+pub struct Spot { pub name: u32 = 0, pub page: u64 = 0, pub y: f64 = 0.0 }
+
+/// The letters of a page that is or was in sight, with their places.
+pub struct Leaf { pub key: u64, pub text: leaf.Text, pub last: u64 = 0 }
+
+pub struct Doc {
+    pub id: u64
+    pub path: str
+    pub name: str
+    pub pass: str = ""
+    /// The file itself, and those whose pages were put in.
+    pub files: Vec<leaf.File> = []
+    pub geos: Vec<Vec<leaf.Geo>> = []
+    pub sheets: Vec<leaf.Sheet> = []
+    pub facts: leaf.Facts
+    /// Its pages are known; it wants a password; it can't be read.
+    pub ready: bool = false, pub locked: bool = false, pub bad: bool = false
+    pub size: u64 = 0, pub when: u64 = 0
+    /// What was done, step by step, and what was taken back.
+    undo: Vec<Vec<leaf.Sheet>> = []
+    redo: Vec<Vec<leaf.Sheet>> = []
+    pub dirty: bool = false
+    pub rev: u64 = 0
+    pub spots: Vec<Spot> = []
+    /// Quarter turns of the view, which the file knows nothing of.
+    pub turn: u64 = 0
+    /// What of a page is shown when margins are left out: left, top, right, bottom, in parts of it.
+    pub part: Option<[f64; 4]> = .None
+    pub leaves: Vec<Leaf> = []
+    /// Only the letters of every page, for searching, and how many pages have been read.
+    pub words: Vec<Option<Vec<u16>>> = []
+    pub read: u64 = 0, pub asked: bool = false
+    /// Marks the file has already, page by page, with the words under them.
+    pub olds: Vec<Vec<(leaf.Old, str)>> = []
+    /// How many pages were given out to be read, and whether it is being written, and how it was when that began.
+    pub going: u64 = 0
+    pub saving: bool = false, pub saved_rev: u64 = 0
+    /// Where it was left, until the pages are known.
+    pub back: Option<Place> = .None
+}
+
+/// Where somebody was in a file, and how it was shown.
+pub struct Place { pub path: str = "", pub page: u64 = 0, pub y: f64 = 0.0, pub flow: str = "", pub fit: str = "", pub zoom: f64 = 1.0, pub trim: bool = false, pub spots: Vec<Spot> = [], pub pages: u64 = 0 }
+
+/// Whether pages may have been moved about since it was opened.
+pub fn Doc.undo_deep(d: Doc) -> u64 { d.undo.len() + d.redo.len() + (if d.rev > 1 && d.files.len() > 1 { 1 } else { 0 }) }
+
+pub fn Doc.len(d: Doc) -> u64 { d.sheets.len() }
+
+/// A page the way it is seen, with every turn it has.
+pub fn Doc.geo(d: Doc, i: u64) -> leaf.Geo {
+    if i >= d.sheets.len() { return leaf.Geo {} }
+    let f = d.sheets[i].file
+    let p = d.sheets[i].page
+    let g = if f < d.geos.len() && p < d.geos[f].len() { d.geos[f][p] } else { leaf.Geo {} }
+    leaf.Geo { turn: (g.turn + d.sheets[i].turn + d.turn) % 4, ..g }
+}
+/// The page without the turns that were given to it here, which is what the engine starts from.
+pub fn Doc.file(d: Doc, i: u64) -> leaf.File { d.files[d.sheets[i].file].clone() }
+pub fn Doc.text_key(d: Doc, i: u64) -> u64 { d.sheets[i].file * 1_000_000 + d.sheets[i].page }
+
+pub fn Doc.leaf_at(d: Doc, i: u64) -> Option<u64> {
+    if i >= d.sheets.len() { return .None }
+    let k = d.text_key(i)
+    for n in 0..d.leaves.len() { if d.leaves[n].key == k { return .Some(n) } }
+    .None
+}
+
+/// Takes in the letters of a page. Those that were looked at the longest ago go.
+pub fn Doc.learn(mut d: Doc, key: u64, move text: leaf.Text, now: u64) {
+    for l in d.leaves { if l.key == key { return } }
+    d.leaves.push(Leaf { key, text, last: now })
+    while d.leaves.len() > 40 { let old: u64 = 0; for n in 0..d.leaves.len() { if d.leaves[n].last < d.leaves[old].last { old = n } }; let _ = d.leaves.try_remove(old) }
+}
+
+/// Before anything is changed: how it was is kept, so that it can be again.
+pub fn Doc.keep(mut d: Doc) {
+    d.undo.push(d.sheets.clone())
+    if d.undo.len() > 200 { let _ = d.undo.try_remove(0) }
+    d.redo = []
+    d.dirty = true
+    d.rev += 1
+}
+pub fn Doc.step_back(mut d: Doc) -> bool {
+    let q = d.undo.try_pop()
+    let .Some(was) = move q else { return false }
+    d.redo.push(std.mem.replace(mut d.sheets, move was))
+    d.rev += 1
+    d.dirty = true
+    true
+}
+pub fn Doc.step_on(mut d: Doc) -> bool {
+    let q = d.redo.try_pop()
+    let .Some(was) = move q else { return false }
+    d.undo.push(std.mem.replace(mut d.sheets, move was))
+    d.rev += 1
+    d.dirty = true
+    true
+}
+
+/// A number that changes when what is on the page does.
+pub fn sign_of(s: leaf.Sheet) -> u64 {
+    if s.is_plain() { return 0 }
+    let t = "${s.turn % 4}"
+    for g in s.gone { t = "$t g$g" }
+    for f in s.fills { t = "$t f${f.at}${f.text}" }
+    for m in s.marks {
+        t = "$t m${kind_word(m.sort)}${m.tint} ${m.size} ${m.turn}${m.text}${m.file}"
+        for a in m.areas { t = "$t ${a.x} ${a.y} ${a.w} ${a.h}" }
+        for l in m.lines { t = "$t l${l.len()}"; if l.len() > 0 { t = "$t ${l[0].x} ${l[0].y} ${l[l.len() - 1].x} ${l[l.len() / 2].y}" } }
+    }
+    std.hash.xxh64(t, 1)
+}
+
+pub fn kind_word(s: leaf.Sort) -> str { match s { .Glow => "Highlight", .Under => "Underline", .Strike => "Strike out", .Pen => "Drawing", .Arrow => "Arrow", .Frame => "Frame", .Text => "Text", .Sign => "Signature", .Hide => "Redaction", .Smear => "Blur" } }
+
+// ---------------------------------------------------------------- searching
+
+/// Where something was found: the page, the first letter, and one past the last.
+@derive(Copy, Eq)
+pub struct Hit { pub page: u64, pub a: u64, pub b: u64 }
+
+/// Small letters, for letters most languages with cases use; all else stays.
+pub fn low(c: u16) -> u16 {
+    if c >= 65 && c <= 90 || c >= 0xc0 && c <= 0xde && c != 0xd7 || c >= 0x391 && c <= 0x3a9 || c >= 0x410 && c <= 0x42f { c + 32 }
+    else if c >= 0x100 && c < 0x138 && c % 2 == 0 { c + 1 } else if c >= 0x400 && c <= 0x40f { c + 80 }
+    else if c == 10 || c == 13 || c == 0xa0 || c == 9 { 32 }
+    else if c == 0x2019 || c == 0x2018 { 39 } else if c == 0x201c || c == 0x201d { 34 } else if c == 0x2010 || c == 0x2011 || c == 0x2013 { 45 } else { c }
+}
+
+pub fn units_of(t: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in t.chars() { if c < 0x10000 { out.push(c.to_u16()) } else { let q = c - 0x10000; out.push((0xd800 + (q >> 10)).to_u16()); out.push((0xdc00 + (q & 1023)).to_u16()) } }
+    out
+}
+
+/// Every place `want` is at. Capitals count only when `want` has some; an end of a line is as good as a space, and a
+/// word that was cut in two at one is found as well.
+pub fn find_in(units: [u16], want: [u16]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if want.len() == 0 || units.len() == 0 { return out }
+    let exact = false
+    for c in want { if low(c) != c && c > 32 { exact = true } }
+    let first = if exact { want[0] } else { low(want[0]) }
+    let i: u64 = 0
+    while i < units.len() {
+        let c = if exact { units[i] } else { low(units[i]) }
+        if c != first && low(c) != first { i += 1; continue }
+        let k: u64 = 0
+        let j = i
+        while k < want.len() && j < units.len() {
+            let a = units[j]
+            let b = want[k]
+            let same = if exact { a == b || low(a) == low(b) && a < 65 } else { low(a) == low(b) }
+            if same || a <= 32 && b == 32 { k += 1; j += 1; continue }
+            // “attri-” and “bution” on the next line.
+            if k > 0 && (a == 45 || a == 0xad || a == 0x2010) && j + 2 < units.len() && units[j + 1] == 10 { j += 2; continue }
+            if k > 0 && a <= 32 && j > 0 && units[j - 1] <= 32 { j += 1; continue }
+            break
+        }
+        if k == want.len() { out.push((i, j)); i = j } else { i += 1 }
+        if out.len() > 20000 { break }
+    }
+    out
+}
+
+/// A line of what stands round a hit, for a list: before, the thing itself, and after.
+pub fn round_hit(units: [u16], a: u64, b: u64, each: u64) -> (str, str, str) {
+    let t = leaf.Text { units: units.to_vec() }
+    let from = if a > each { a - each } else { 0 }
+    while from < a && from > 0 && units[from - 1] > 32 { from += 1 }
+    let to = std.num.min(b + each * 2, units.len())
+    (t.said(from, a).replace("\n", " "), t.said(a, b).replace("\n", " "), t.said(b, to).replace("\n", " "))
+}
+
+// ---------------------------------------------------------------- moving through letters
+
+fn blank_at(t: leaf.Text, i: u64) -> bool { t.units[i] <= 32 || t.units[i] == 0xa0 }
+fn wordy(c: u16) -> bool { c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c >= 0xc0 || c == 39 }
+
+/// The first letter at or after `i` that can be seen.
+pub fn seen_from(t: leaf.Text, i: u64) -> u64 { let k = i; while k + 1 < t.units.len() && blank_at(t, k) { k += 1 }; k }
+
+/// Where the next word begins. The end of the page when there is none.
+pub fn word_on(t: leaf.Text, i: u64) -> u64 {
+    let n = t.units.len()
+    let k = i
+    if k < n && !blank_at(t, k) { let kind = wordy(t.units[k]); while k < n && !blank_at(t, k) && wordy(t.units[k]) == kind { k += 1 } }
+    while k < n && blank_at(t, k) { k += 1 }
+    k
+}
+/// The last letter of this word, or of the next.
+pub fn word_end(t: leaf.Text, i: u64) -> u64 {
+    let n = t.units.len()
+    let k = i + 1
+    while k < n && blank_at(t, k) { k += 1 }
+    if k >= n { return n }
+    let kind = wordy(t.units[k])
+    while k + 1 < n && !blank_at(t, k + 1) && wordy(t.units[k + 1]) == kind { k += 1 }
+    k
+}
+pub fn word_back(t: leaf.Text, i: u64) -> Option<u64> {
+    if i == 0 || t.units.len() == 0 { return .None }
+    let k = std.num.min(i, t.units.len()) - 1
+    while k > 0 && blank_at(t, k) { k -= 1 }
+    if blank_at(t, k) { return .None }
+    let kind = wordy(t.units[k])
+    while k > 0 && !blank_at(t, k - 1) && wordy(t.units[k - 1]) == kind { k -= 1 }
+    .Some(k)
+}
+
+/// The line a letter is in: its first letter, and one past its last.
+pub fn line_of(t: leaf.Text, i: u64) -> (u64, u64) {
+    let n = t.units.len()
+    let a = std.num.min(i, n)
+    while a > 0 && t.units[a - 1] != 10 { a -= 1 }
+    let b = std.num.min(i, n)
+    while b < n && t.units[b] != 10 { b += 1 }
+    (a, b)
+}
+
+fn line_box(t: leaf.Text, a: u64, b: u64) -> leaf.Area { let q = leaf.Area {}; for i in a..b { if i < t.boxes.len() && t.boxes[i].w > 0.0 { q = q.join(t.boxes[i]) } }; q }
+
+/// Whether a paragraph begins with the line at `a`: it stands further off, is set in, or the one before stopped short.
+fn begins(t: leaf.Text, a: u64) -> bool {
+    if a == 0 { return true }
+    let (pa, pb) = line_of(t, a - 1)
+    let (_, b) = line_of(t, a)
+    if pb <= pa { return true }
+    let up = line_box(t, pa, pb)
+    let me = line_box(t, a, b)
+    if up.h <= 0.0 || me.h <= 0.0 { return true }
+    // Another column, or another place altogether.
+    if me.y > up.y + up.h { return true }
+    if up.y - (me.y + me.h) > std.f64.min(up.h, me.h) * 0.75 || me.h > up.h * 1.35 || up.h > me.h * 1.35 { return true }
+    // Letters stand in, and the line before didn't.
+    if me.x - up.x > me.h * 0.8 && me.x - up.x < me.h * 5.0 { return true }
+    let last = t.units[pb - 1]
+    let stop = last == '.' || last == '!' || last == '?' || last == ':'
+    stop && up.x + up.w < me.x + me.w - me.h * 3.0
+}
+pub fn part_on(t: leaf.Text, i: u64) -> u64 { let (_, b) = line_of(t, i); let k = b + 1; while k < t.units.len() { if begins(t, k) { return seen_from(t, k) }; let (_, e) = line_of(t, k); k = e + 1 }; t.units.len() }
+pub fn part_back(t: leaf.Text, i: u64) -> Option<u64> {
+    if i == 0 { return .None }
+    let (a, _) = line_of(t, i - 1)
+    loop { if begins(t, a) { return .Some(a) }; if a == 0 { return .Some(0) }; let (p, _) = line_of(t, a - 1); a = p }
+}
+/// The paragraph a letter is in.
+pub fn part_at(t: leaf.Text, i: u64) -> (u64, u64) {
+    let (a, _) = line_of(t, i)
+    while a > 0 && !begins(t, a) { let (p, _) = line_of(t, a - 1); a = p }
+    let b = part_on(t, i)
+    while b > a && blank_at(t, b - 1) { b -= 1 }
+    (a, b)
+}
+
+fn ends_here(t: leaf.Text, i: u64) -> bool {
+    let c = t.units[i]
+    if c == 0x3002 { return true }
+    if c != '.' && c != '!' && c != '?' { return false }
+    let k = i + 1
+    while k < t.units.len() && (t.units[k] == 34 || t.units[k] == 39 || t.units[k] == 41 || t.units[k] == 0x201d || t.units[k] == 0x2019) { k += 1 }
+    if k < t.units.len() && !blank_at(t, k) { return false }
+    // “e.g. this” and “J. Doe” go on: a small letter follows, or a single one stood before.
+    let q = k
+    while q < t.units.len() && blank_at(t, q) { q += 1 }
+    if q < t.units.len() && t.units[q] >= 97 && t.units[q] <= 122 { return false }
+    !(c == '.' && i >= 2 && t.units[i - 1] >= 65 && t.units[i - 1] <= 90 && blank_at(t, i - 2))
+}
+pub fn said_on(t: leaf.Text, i: u64) -> u64 {
+    let k = i
+    while k < t.units.len() { if ends_here(t, k) { let q = k + 1; while q < t.units.len() && !blank_at(t, q) { q += 1 }; return seen_or_end(t, q) }; if t.units[k] == 10 && k > i && k + 1 < t.units.len() { if begins(t, k + 1) { return k + 1 } }; k += 1 }
+    t.units.len()
+}
+fn seen_or_end(t: leaf.Text, i: u64) -> u64 { let k = i; while k < t.units.len() && blank_at(t, k) { k += 1 }; k }
+pub fn said_back(t: leaf.Text, i: u64) -> Option<u64> {
+    if i == 0 { return .None }
+    // Before what stands in front of this one.
+    let k = std.num.min(i, t.units.len()) - 1
+    while k > 0 && (blank_at(t, k) || ends_here(t, k)) { k -= 1 }
+    while k > 0 { if ends_here(t, k) { return .Some(seen_or_end(t, k + 1)) }; if t.units[k - 1] == 10 { if begins(t, k) { return .Some(k) } }; k -= 1 }
+    .Some(0)
+}
+/// The sentence a letter is in.
+pub fn said_at(t: leaf.Text, i: u64) -> (u64, u64) {
+    let a = said_back(t, i + 1) ?? 0
+    let b = said_on(t, i)
+    while b > a && blank_at(t, b - 1) { b -= 1 }
+    (a, b)
+}
+/// The word a letter is in.
+pub fn word_at(t: leaf.Text, i: u64) -> (u64, u64) {
+    let n = t.units.len()
+    if i >= n { return (n, n) }
+    if blank_at(t, i) { return (i, i + 1) }
+    let kind = wordy(t.units[i])
+    let a = i
+    while a > 0 && !blank_at(t, a - 1) && wordy(t.units[a - 1]) == kind { a -= 1 }
+    let b = i + 1
+    while b < n && !blank_at(t, b) && wordy(t.units[b]) == kind { b += 1 }
+    (a, b)
+}
+
+/// The letter at a place on the page, or the nearest one when there is none within `far` points.
+pub fn letter_at(t: leaf.Text, p: leaf.P2, far: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = far * far
+    for i in 0..t.boxes.len() {
+        let b = t.boxes[i]
+        if b.w <= 0.0 { continue }
+        let dx = std.f64.max(std.f64.max(b.x - p.x, p.x - b.x - b.w), 0.0)
+        // Up and down counts more, so that one stays in the line.
+        let dy = std.f64.max(std.f64.max(b.y - p.y, p.y - b.y - b.h), 0.0) * 3.0
+        let d = dx * dx + dy * dy
+        if d <= least { if d < least || best is .None { best = .Some(i); least = d } }
+    }
+    best
+}
+
+/// The letter in the line under this one, or over it, that is nearest to `x`.
+pub fn line_by(t: leaf.Text, i: u64, down: bool, x: f64) -> Option<u64> {
+    let (a, b) = line_of(t, i)
+    let k = if down { if b + 1 >= t.units.len() { return .None }; b + 1 } else { if a == 0 { return .None }; a - 1 }
+    loop {
+        let (c, d) = line_of(t, k)
+        let best: Option<u64> = .None
+        let least = 1.0e18
+        for n in c..d { if t.boxes[n].w > 0.0 { let far = (t.boxes[n].x + t.boxes[n].w * 0.5 - x).abs(); if far < least { least = far; best = .Some(n) } } }
+        if best is .Some(n) { return .Some(n) }
+        if down { if d + 1 >= t.units.len() { return .None }; k = d + 1 } else { if c == 0 { return .None }; k = c - 1 }
+    }
+}

@@ -1,0 +1,218 @@
+/// What takes time: it is asked for here, done by workers that each have files open of their own, and comes back.
+namespace tensei
+
+pub enum Job {
+    /// What a file says about itself. `nth` is which of the document's files it is.
+    Facts { doc: u64, nth: u64, file: leaf.File }
+    /// A page as a picture, for the screen.
+    Page { slot: u64, stamp: u64, file: leaf.File, sheet: leaf.Sheet, geo: leaf.Geo, look: leaf.Look }
+    /// The letters of a page and where they are.
+    Text { doc: u64, key: u64, file: leaf.File, page: u64 }
+    /// Only the letters, of pages `from` to `to`.
+    Words { doc: u64, nth: u64, file: leaf.File, from: u64, to: u64 }
+    /// The first page of a file, small, for a tile.
+    Cover { slot: u64, path: str, side: u64 }
+    /// How much of the pages is margin.
+    Trim { doc: u64, file: leaf.File, pages: Vec<(u64, leaf.Geo)> }
+    Save { doc: u64, files: Vec<leaf.File>, sheets: Vec<leaf.Sheet>, to: str, how: leaf.Press, here: bool }
+    /// Pages as pictures, or all their words, into files.
+    Pics { files: Vec<leaf.File>, sheets: Vec<leaf.Sheet>, geos: Vec<leaf.Geo>, kind: str, k: f64, q: f64, to: str }
+    Said { files: Vec<leaf.File>, sheets: Vec<leaf.Sheet>, to: str }
+    /// Reads the words in a scan.
+    Read { doc: u64, nth: u64, file: leaf.File, page: u64, geo: leaf.Geo, sheet: leaf.Sheet }
+    /// A part of a page, for the studio or the clipboard.
+    Shot { file: leaf.File, sheet: leaf.Sheet, geo: leaf.Geo, look: leaf.Look, copy: bool }
+    /// What the studio has made, with its marks: small to look at, or whole into a file (or the clipboard, without a name).
+    Dress { pic: image.Image, marks: Vec<leaf.Mark>, dress: leaf.Dress, k: f64, kind: str, to: str, turn: u64 }
+    Look { roots: Vec<str> }
+    /// Looks for words in a file, for the search through a folder.
+    Grep { turn: u64, path: str, want: str }
+    Meaning { word: str }
+    Paint { slot: u64, theme: u64, w: u64, h: u64 }
+    /// A photo of a signature, made into one.
+    Ink { path: str, to: str }
+}
+
+/// A line found in a file: the page, and what stands round it.
+pub struct Found { pub page: u64, pub before: str, pub it: str, pub after: str }
+
+pub enum Done {
+    Facts { doc: u64, nth: u64, facts: leaf.Facts }
+    /// A picture for the screen: of a page, of a cover, or a painting. A cover says how many pages there are as well.
+    Pic { slot: u64, stamp: u64, pic: Option<image.Image> }
+    Cover { slot: u64, path: str, pic: Option<image.Image>, pages: u64, locked: bool }
+    Text { doc: u64, key: u64, text: leaf.Text }
+    Words { doc: u64, nth: u64, from: u64, all: Vec<Vec<u16>>, olds: Vec<Vec<(leaf.Old, str)>> }
+    Trim { doc: u64, part: Option<[f64; 4]> }
+    Saved { doc: u64, to: str, done: leaf.Written, here: bool, asked: u64 }
+    Wrote { to: str, n: u64, why: str }
+    Read { doc: u64, nth: u64, page: u64, words: Vec<leaf.Said> }
+    Shot { pic: Option<image.Image>, copy: bool, k: f64 }
+    Dressed { pic: image.Image, turn: u64, to: str, why: str }
+    Look { all: Vec<Paper> }
+    Grep { turn: u64, path: str, found: Vec<Found>, n: u64 }
+    Meaning { word: str, said: str }
+    Ink { to: str, ok: bool }
+}
+
+/// Does one job.
+pub fn work(mut d: leaf.Desk, move j: Job) -> Done needs { leaf.Mac, std.sys.Fs } {
+    match move j {
+        .Facts { doc, nth, file } => { let facts = d.facts(file); .Facts { doc, nth, facts } }
+        .Page { slot, stamp, file, sheet, geo, look } => { let pic = d.draw(file, sheet, geo, look); .Pic { slot, stamp, pic } }
+        .Text { doc, key, file, page } => { let text = d.text(file, page); .Text { doc, key, text } }
+        .Words { doc, nth, file, from, to } => {
+            let all: Vec<Vec<u16>> = []
+            let olds: Vec<Vec<(leaf.Old, str)>> = []
+            for p in from..to { all.push(d.words(file, p)); olds.push(d.marked(file, p)) }
+            .Words { doc, nth, from, all, olds }
+        }
+        .Cover { slot, path, side } => {
+            let f = leaf.File { path: path.clone() }
+            let q = d.facts(f)
+            let pic: Option<image.Image> = .None
+            if q.pages.len() > 0 {
+                let g = q.pages[0]
+                let (w, h) = g.size()
+                let k = side.to_f64() / std.f64.max(w, 1.0)
+                // A page that is very long shows its top.
+                let tall = std.f64.min(h * k, side.to_f64() * 1.6)
+                pic = d.draw(f, leaf.Sheet {}, g, leaf.Look { k, w: side, h: std.num.max(tall.round().to_u64(), 1) })
+            }
+            .Cover { slot, path: path.clone(), pic, pages: q.pages.len(), locked: q.locked }
+        }
+        .Trim { doc, file, pages } => {
+            // All pages get the same margins, wide enough for each that was looked at.
+            let out: [f64; 4] = [1.0, 1.0, 0.0, 0.0]
+            let any = false
+            for (p, g) in pages {
+                let (w, h) = g.size()
+                let k = 260.0 / std.f64.max(std.f64.max(w, h), 1.0)
+                let pic = d.draw(file, leaf.Sheet { page: p }, g, leaf.Look { k, w: std.num.max((w * k).to_u64(), 1), h: std.num.max((h * k).to_u64(), 1) })
+                if pic is .Some(i) { if leaf.filled_part(i) is .Some(q) {
+                    any = true
+                    out[0] = std.f64.min(out[0], q[0]); out[1] = std.f64.min(out[1], q[1]); out[2] = std.f64.max(out[2], q[2]); out[3] = std.f64.max(out[3], q[3])
+                } }
+            }
+            let part: Option<[f64; 4]> = if any { .Some([std.f64.max(out[0] - 0.022, 0.0), std.f64.max(out[1] - 0.018, 0.0), std.f64.min(out[2] + 0.022, 1.0), std.f64.min(out[3] + 0.018, 1.0)]) } else { .None }
+            .Trim { doc, part }
+        }
+        .Save { doc, files, sheets, to, how, here } => { let done = d.save(files, sheets, to, how); .Saved { doc, to: to.clone(), done, here, asked: how.limit } }
+        .Pics { files, sheets, geos, kind, k, q, to } => {
+            let why = ""
+            let n: u64 = 0
+            for i in 0..sheets.len() {
+                let (w, h) = geos[i].size()
+                // No picture is larger than about 200 million pixels.
+                let one = std.f64.min(k, (2.0e8 / std.f64.max(w * h, 1.0)).sqrt())
+                let pic = d.draw(files[sheets[i].file], sheets[i], geos[i], leaf.Look { k: one, w: std.num.max((w * one).round().to_u64(), 1), h: std.num.max((h * one).round().to_u64(), 1) })
+                let .Some(p) = move pic else { why = "a page couldn’t be read"; break }
+                let b = leaf.encode(p, kind, q)
+                let at = if sheets.len() == 1 { "$to.$kind" } else { "$to ${padded(i + 1, sheets.len())}.$kind" }
+                if b.len() == 0 || (try std.sys.Fs.write_atomic(at, b)).ok() is .None { why = "it may not be written there"; break }
+                n += 1
+            }
+            .Wrote { to: if n == 1 { "$to.$kind" } else { to.clone() }, n, why }
+        }
+        .Said { files, sheets, to } => {
+            let out = ""
+            for s in sheets {
+                let t = leaf.Text { units: d.words(files[s.file], s.page) }
+                let said = t.said(0, t.units.len())
+                if said.trim().is_empty() { let more: Vec<str> = []; for w in s.words { more.push(w.text.clone()) }; said = joined(more, "\n") }
+                out = if out.is_empty() { said } else { "$out\n\n$said" }
+            }
+            .Wrote { to: to.clone(), n: sheets.len(), why: if (try std.sys.Fs.write_atomic(to, "$out\n")).ok() is .None { "it may not be written there" } else { "" } }
+        }
+        .Read { doc, nth, file, page, geo, sheet } => {
+            // The eye of the Mac skips a line here and there, and other ones at another size. So it looks twice.
+            let words: Vec<leaf.Said> = []
+            let (w, h) = geo.size()
+            for most in [2.8f64, 1.5f64] {
+                let k = std.f64.min(most, 1500.0 * most / std.f64.max(std.f64.max(w, h), 1.0))
+                if d.draw(file, sheet, geo, leaf.Look { k, w: std.num.max((w * k).to_u64(), 1), h: std.num.max((h * k).to_u64(), 1) }) is .Some(i) { words = leaf.and_missed(words, leaf.read(i, geo)) }
+            }
+            .Read { doc, nth, page, words }
+        }
+        .Shot { file, sheet, geo, look, copy } => { let k = look.k; let pic = d.draw(file, sheet, geo, look); .Shot { pic, copy, k } }
+        .Dress { pic, marks, dress, k, kind, to, turn } => {
+            let one = if k < 0.999 { smaller(pic, k) } else { pic.clone() }
+            let few: Vec<leaf.Mark> = []
+            for m in marks { few.push(if k < 0.999 { from_foot(m, k) } else { m.clone() }) }
+            let out = leaf.adorn(one, few, leaf.Dress { pad: dress.pad * k, corner: dress.corner * k, ..dress })
+            let why = ""
+            if !to.is_empty() && to != "copy" {
+                let b = leaf.encode(out, kind, 0.92)
+                if b.len() == 0 || (try std.sys.Fs.write_atomic(to, b)).ok() is .None { why = "it may not be written there" }
+            }
+            .Dressed { pic: out, turn, to: to.clone(), why }
+        }
+        .Look { roots } => .Look { all: find_papers(roots) }
+        .Grep { turn, path, want } => {
+            let f = leaf.File { path: path.clone() }
+            let q = d.facts(f)
+            let out: Vec<Found> = []
+            let n: u64 = 0
+            let u = units_of(want)
+            for p in 0..q.pages.len() {
+                let t = d.words(f, p)
+                for (a, b) in find_in(t, u) { n += 1; if out.len() < 60 { let (x, y, z) = round_hit(t, a, b, 40); out.push(Found { page: p, before: x, it: y, after: z }) } }
+            }
+            .Grep { turn, path: path.clone(), found: out, n }
+        }
+        .Meaning { word } => .Meaning { word: word.clone(), said: leaf.meaning(word) }
+        .Paint { slot, theme, w, h } => .Pic { slot, stamp: theme + 1, pic: .Some(painting(theme, w, h)) }
+        .Ink { path, to } => {
+            let ok = false
+            if leaf.decode(path, 1600) is .Some(i) { if leaf.only_ink(i) is .Some(q) { let b = leaf.encode(q, "png", 1.0); ok = b.len() > 0 && (try std.sys.Fs.write_atomic(to, b)).ok() is .Some(_) } }
+            .Ink { to: to.clone(), ok }
+        }
+    }
+}
+
+/// Scaled about the lower left corner of the picture, lines and all.
+fn from_foot(m: leaf.Mark, k: f64) -> leaf.Mark {
+    let out = m.clone()
+    for a in mut out.areas { a.x *= k; a.y *= k; a.w *= k; a.h *= k }
+    for l in mut out.lines { for p in mut l { p.x *= k; p.y *= k } }
+    out.size = m.size * k
+    out
+}
+
+pub fn joined(all: Vec<str>, between: str) -> str { let out = ""; for i in 0..all.len() { out = if i == 0 { all[i].clone() } else { "$out$between${all[i]}" } }; out }
+
+/// 07 of 12.
+pub fn padded(i: u64, n: u64) -> str { let t = "$i"; let w = "$n".len(); while t.len() < w { t = "0$t" }; t }
+
+/// A picture made smaller, every pixel of it the middle of those it stands for.
+pub fn smaller(p: image.Image, k: f64) -> image.Image {
+    let (w0, h0) = (p.w.to_u64(), p.h.to_u64())
+    let w = std.num.max((w0.to_f64() * k).round().to_u64(), 1)
+    let h = std.num.max((h0.to_f64() * k).round().to_u64(), 1)
+    let out = blank(w, h)
+    for y in 0..h {
+        let y0 = y * h0 / h
+        let y1 = std.num.max((y + 1) * h0 / h, y0 + 1)
+        for x in 0..w {
+            let x0 = x * w0 / w
+            let x1 = std.num.max((x + 1) * w0 / w, x0 + 1)
+            let (r, g, b, a, n) = (0u64, 0u64, 0u64, 0u64, 0u64)
+            for v in y0..y1 { for u in x0..x1 { let q = (v * w0 + u) * 4; r += p.pixels[q].to_u64(); g += p.pixels[q + 1].to_u64(); b += p.pixels[q + 2].to_u64(); a += p.pixels[q + 3].to_u64(); n += 1 } }
+            let o = (y * w + x) * 4
+            out.pixels[o] = (r / n).to_u8(); out.pixels[o + 1] = (g / n).to_u8(); out.pixels[o + 2] = (b / n).to_u8(); out.pixels[o + 3] = (a / n).to_u8()
+        }
+    }
+    out
+}
+
+/// A worker: takes jobs until there are no more to come.
+pub fn hand(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { leaf.Mac, std.sys.Fs, std.tasks.Tasks } {
+    let d = leaf.Desk {}
+    loop {
+        let got = (try jobs.recv()).ok()
+        let .Some(j) = move got else { break }
+        let q = work(mut d, move j)
+        let _ = done.try_send(move q)
+    }
+    d.close()
+}

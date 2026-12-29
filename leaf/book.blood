@@ -1,0 +1,214 @@
+/// Files that are open, and all there is to read in them.
+namespace leaf
+
+struct Book { path: str, stamp: u64, doc: u64 }
+
+/// The files one worker has open. PDFs may not be read by two threads at once, so each has a desk of its own.
+pub struct Desk { books: Vec<Book> = [] }
+
+/// How many files a desk keeps open. Reading one again takes a few thousandths of a second.
+const OPEN: u64 = 6
+
+/// The PDF at `f`, or 0 when it can't be had. One that is locked and whose word isn't right is 0 as well.
+fn Desk.doc(mut d: Desk, f: File) -> u64 needs { Mac } {
+    for i in 0..d.books.len() {
+        if d.books[i].path == f.path && d.books[i].stamp == f.stamp { return d.books[i].doc }
+    }
+    let doc = opened(f)
+    if doc == 0 { return 0 }
+    if truth(Mac.ask(doc, Mac.name(c"isLocked"))) { Mac.drop(doc); return 0 }
+    // Another copy of the same file is an old one.
+    let next: Vec<Book> = []
+    for b in d.books { if b.path == f.path { Mac.drop(b.doc) } else { next.push(b.clone()) } }
+    while next.len() >= OPEN { Mac.drop(next[0].doc); let _ = next.try_remove(0) }
+    next.push(Book { path: f.path.clone(), stamp: f.stamp, doc })
+    d.books = move next
+    doc
+}
+
+pub fn Desk.close(mut d: Desk) needs { Mac } { for b in d.books { Mac.drop(b.doc) }; d.books = [] }
+
+/// Whoever asks drops it.
+fn opened(f: File) -> u64 needs { Mac } {
+    let doc = Mac.one(Mac.ask(Mac.kind(c"PDFDocument"), Mac.name(c"alloc")), Mac.name(c"initWithURL:"), url_of(f.path))
+    if doc != 0 && truth(Mac.ask(doc, Mac.name(c"isLocked"))) && !f.pass.is_empty() { let _ = Mac.one(doc, Mac.name(c"unlockWithPassword:"), theirs(f.pass)) }
+    doc
+}
+
+fn page_of(doc: u64, i: u64) -> u64 needs { Mac } { if i < Mac.ask(doc, Mac.name(c"pageCount")) { Mac.one(doc, Mac.name(c"pageAtIndex:"), i) } else { 0 } }
+
+fn ways(kind: std.ffi.CStr, name: std.ffi.CStr) -> u64 needs { Mac } { Mac.way(Mac.kind(kind), Mac.name(name)) }
+
+fn geo_of(page: u64) -> Geo needs { Mac } {
+    // 1 is what is left of the page once it is cropped.
+    let r = Mac.place(page, ways(c"PDFPage", c"boundsForBox:"), 1)
+    let t = Mac.ask(page, Mac.name(c"rotation")) & 0xffff
+    Geo { x: r.x, y: r.y, w: if r.w > 1.0 { r.w } else { 612.0 }, h: if r.h > 1.0 { r.h } else { 792.0 }, turn: t / 90 % 4 }
+}
+
+/// What the file says about itself, and how large its pages are.
+pub fn Desk.facts(mut d: Desk, f: File) -> Facts needs { Mac } {
+    let pool = Mac.hold()
+    let out = Facts {}
+    let doc = opened(f)
+    if doc == 0 { out.bad = true; Mac.free(pool); return out }
+    out.secret = truth(Mac.ask(doc, Mac.name(c"isEncrypted")))
+    if truth(Mac.ask(doc, Mac.name(c"isLocked"))) { out.locked = true; Mac.drop(doc); Mac.free(pool); return out }
+    let n = Mac.ask(doc, Mac.name(c"pageCount"))
+    for i in 0..n { out.pages.push(geo_of(page_of(doc, i))) }
+    if n == 0 { out.bad = true }
+    let a = Mac.ask(doc, Mac.name(c"documentAttributes"))
+    out.title = ours(get(a, "Title")).trim()
+    out.author = ours(get(a, "Author")).trim()
+    out.made = ours(get(a, "Creator")).trim()
+    let root = Mac.ask(doc, Mac.name(c"outlineRoot"))
+    if root != 0 { chapters(doc, root, 0, mut out.chapters) }
+    Mac.drop(doc)
+    Mac.free(pool)
+    out
+}
+
+fn chapters(doc: u64, o: u64, deep: u64, mut out: Vec<Chapter>) needs { Mac } {
+    if deep > 12 { return }
+    for i in 0..Mac.ask(o, Mac.name(c"numberOfChildren")) {
+        if out.len() > 6000 { return }
+        let c = Mac.one(o, Mac.name(c"childAtIndex:"), i)
+        let (page, y) = goes(doc, Mac.ask(c, Mac.name(c"destination"))) ?? (0, -1.0)
+        let name = ours(Mac.ask(c, Mac.name(c"label"))).replace("\n", " ").trim()
+        out.push(Chapter { name: if name.is_empty() { "Page ${page + 1}" } else { name }, deep, page, y })
+        chapters(doc, c, deep + 1, mut out)
+    }
+}
+
+/// Where in the file something leads.
+fn goes(doc: u64, to: u64) -> Option<(u64, f64)> needs { Mac } {
+    if to == 0 { return .None }
+    let page = Mac.ask(to, Mac.name(c"page"))
+    if page == 0 { return .None }
+    let i = Mac.one(doc, Mac.name(c"indexForPage:"), page)
+    if i >= Mac.ask(doc, Mac.name(c"pageCount")) { return .None }
+    let p = Mac.place(to, ways(c"PDFDestination", c"point"), 0)
+    // A height nobody gave is the largest number there is.
+    .Some((i, if p.y > 0.0 && p.y < 100000.0 { p.y } else { -1.0 }))
+}
+
+/// Only the letters of a page, for searching: fast, and without their places.
+pub fn Desk.words(mut d: Desk, f: File, page: u64) -> Vec<u16> needs { Mac } {
+    let pool = Mac.hold()
+    let doc = d.doc(f)
+    let out = units_of(Mac.ask(page_of(doc, page), Mac.name(c"string")))
+    Mac.free(pool)
+    out
+}
+
+fn units_of(s: u64) -> Vec<u16> needs { Mac } {
+    let n = Mac.ask(s, Mac.name(c"length"))
+    let out: Vec<u16> = Vec.filled(n, 0)
+    if n == 0 { return out }
+    // Small numbers first, as this machine has them; no mark in front.
+    let data = Mac.one(s, Mac.name(c"dataUsingEncoding:"), 0x9400_0100)
+    let m = std.num.min(Mac.ask(data, Mac.name(c"length")), n * 2)
+    if m > 0 { Mac.take_units(data, Mac.name(c"getBytes:length:"), mut out, m) }
+    out
+}
+
+/// All there is to read on a page, and where.
+pub fn Desk.text(mut d: Desk, f: File, page: u64) -> Text needs { Mac } {
+    let pool = Mac.hold()
+    let out = Text {}
+    let doc = d.doc(f)
+    let p = page_of(doc, page)
+    if p == 0 { Mac.free(pool); return out }
+    out.units = units_of(Mac.ask(p, Mac.name(c"string")))
+    out.boxes = boxes_of(p, out.units)
+    let all = Mac.ask(p, Mac.name(c"annotations"))
+    let where_ = ways(c"PDFAnnotation", c"bounds")
+    for i in 0..count(all) {
+        let a = item(all, i)
+        let r = Mac.place(a, where_, 0)
+        let place = area(r.x, r.y, r.w, r.h)
+        let sort = ours(Mac.ask(a, Mac.name(c"type")))
+        match sort {
+            "Link" => {
+                let url = Mac.ask(a, Mac.name(c"URL"))
+                if url != 0 { out.links.push(Link { at: place, url: ours(Mac.ask(url, Mac.name(c"absoluteString"))) }); continue }
+                let to = Mac.ask(a, Mac.name(c"destination"))
+                if to == 0 { let does = Mac.ask(a, Mac.name(c"action")); if knows(does, Mac.name(c"destination")) { to = Mac.ask(does, Mac.name(c"destination")) } }
+                if goes(doc, to) is .Some((pg, y)) { out.links.push(Link { at: place, page: pg, y }) }
+            }
+            "Widget" => if field(a, i, place) is .Some(q) { out.fields.push(q) }
+            "Popup" => ()
+            _ => out.olds.push(Old { at: i, sort, place, text: ours(Mac.ask(a, Mac.name(c"contents"))).trim(), tint: tint_of(Mac.ask(a, Mac.name(c"color"))) })
+        }
+    }
+    Mac.free(pool)
+    out
+}
+
+/// The marks a page has already, and what each lies on.
+pub fn Desk.marked(mut d: Desk, f: File, page: u64) -> Vec<(Old, str)> needs { Mac } {
+    let pool = Mac.hold()
+    let doc = d.doc(f)
+    let p = page_of(doc, page)
+    let any = false
+    let all = Mac.ask(p, Mac.name(c"annotations"))
+    for i in 0..count(all) { let t = ours(Mac.ask(item(all, i), Mac.name(c"type"))); if t != "Link" && t != "Widget" && t != "Popup" { any = true } }
+    let out: Vec<(Old, str)> = []
+    if any { let t = d.text(f, page); for o in t.olds { out.push((o.clone(), if o.sort == "Highlight" || o.sort == "Underline" || o.sort == "StrikeOut" { t.under([o.place]) } else { "" })) } }
+    Mac.free(pool)
+    out
+}
+
+/// Where every letter is. There is a quicker way to ask, but it counts otherwise than the text does: it leaves out the
+/// ends of lines and takes two letters that were set as one for one. This takes about a thousandth of a second for 700.
+fn boxes_of(p: u64, units: [u16]) -> Vec<Area> needs { Mac } {
+    let way = ways(c"PDFSelection", c"boundsForPage:")
+    let of = Mac.name(c"selectionForRange:")
+    let out: Vec<Area> = []
+    for i in 0..units.len() {
+        // An end of a line is nowhere.
+        if units[i] < 32 { out.push(Area {}); continue }
+        let s = Mac.two(p, of, i, 1)
+        let r = if s != 0 { Mac.place(s, way, p) } else { Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+        out.push(if r.w > 0.0 && r.h > 0.0 && r.w < 5000.0 { area(r.x, r.y, r.w, r.h) } else { Area {} })
+    }
+    out
+}
+
+/// A colour of theirs as one number.
+fn tint_of(c: u64) -> u32 needs { Mac } {
+    let q = Mac.one(c, Mac.name(c"colorUsingColorSpace:"), Mac.ask(Mac.kind(c"NSColorSpace"), Mac.name(c"sRGBColorSpace")))
+    if q == 0 { return 0xffd400 }
+    let out: u32 = 0
+    for k in ["redComponent", "greenComponent", "blueComponent"] { out = (out << 8) | (real(Mac.one(q, Mac.name(c"valueForKey:"), theirs(k))) * 255.0 + 0.5).to_u32() }
+    out
+}
+
+fn field(a: u64, at: u64, place: Area) -> Option<Field> needs { Mac } {
+    if truth(Mac.ask(a, Mac.name(c"isReadOnly"))) { return .None }
+    let sort = ours(Mac.ask(a, Mac.name(c"widgetFieldType")))
+    let name = ours(Mac.ask(a, Mac.name(c"fieldName")))
+    match sort {
+        "/Tx" => .Some(Field { at, place, name, kind: 0, text: ours(Mac.ask(a, Mac.name(c"widgetStringValue"))) })
+        "/Ch" => {
+            let all = Mac.ask(a, Mac.name(c"choices"))
+            let ways: Vec<str> = []
+            for i in 0..count(all) { ways.push(ours(item(all, i))) }
+            .Some(Field { at, place, name, kind: 2, text: ours(Mac.ask(a, Mac.name(c"widgetStringValue"))), ways })
+        }
+        // A button that only does something can't be filled in.
+        "/Btn" => { let k = Mac.ask(a, Mac.name(c"widgetControlType")) & 255; if k == 0 { .None } else { .Some(Field { at, place, name, kind: 1, text: if Mac.ask(a, Mac.name(c"buttonWidgetState")) & 255 == 1 { "1" } else { "" } }) } }
+        _ => .None
+    }
+}
+
+/// What the dictionaries of this Mac say about a word.
+pub fn meaning(word: str) -> str needs { Mac } {
+    let pool = Mac.hold()
+    let w = theirs(word)
+    let said = Mac.meaning(0, w, 0, Mac.ask(w, Mac.name(c"length")))
+    let out = ours(said)
+    if said != 0 { Mac.drop(said) }
+    Mac.free(pool)
+    out
+}

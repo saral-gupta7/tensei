@@ -1,0 +1,358 @@
+/// The rooms one can be in besides a page: home, the library, all pages at once, the studio; and the list at the side.
+namespace tenseiapp
+
+/// How far tiles are scrolled, with rows `step` apart between `top` and `low`. The one that is chosen stays in view with
+/// `more` room round it, but only when the choice was what moved.
+fn Face.roll(mut f: Face, place: str, at: u64, n: u64, cols: u64, step: f64, top: f64, low: f64, more: f64) {
+    let rows = (n + cols - 1) / cols
+    f.lib_all = std.f64.max(rows.to_f64() * step + top + 8.0 - low, 0.0)
+    let mark = std.hash.xxh64("$place $cols", at * 100000 + n)
+    if mark != f.lib_of {
+        let first = f.lib_dir != place
+        f.lib_of = mark
+        f.lib_dir = place.clone()
+        let y = (at / cols).to_f64() * step
+        if first { f.lib_to = y - (low - top - step) * 0.5 } else if y - more < f.lib_to { f.lib_to = y - more } else if y + step + more > f.lib_to + low - top { f.lib_to = y + step + more - low + top }
+        f.lib_to = tensei.clampf(f.lib_to, 0.0, f.lib_all)
+        if first { f.lib_top = f.lib_to }
+    }
+    f.lib_to = tensei.clampf(f.lib_to, 0.0, f.lib_all)
+    if f.still || !f.s.set.moves { f.lib_top = f.lib_to }
+    f.lib_top = tensei.clampf(f.lib_top, 0.0, f.lib_all)
+}
+
+fn Face.library(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: th.ground, alpha: if f.glassy() { 0.5 } else { 1.0 } })
+    let n = f.s.shelf.shown.len()
+    if n == 0 {
+        let sifted = !f.s.shelf.sift.is_empty()
+        f.words_mid(sh, f.w / 2.0, f.h / 2.0 - 12.0, f.w - 60.0, if sifted { "Nothing fits" } else { "No PDFs in here" }, 26.0, SHOW, th.strong)
+        f.words_mid(sh, f.w / 2.0, f.h / 2.0 + 20.0, f.w - 60.0, if sifted { "Esc shows all of them" } else { "- goes up a folder, o finds a file" }, 13.0, SANS, th.muted)
+    } else { f.clip = .Some(box(0.0, HEAD, f.w, f.h - HEAD - FOOT)); if f.s.set.compact { f.lines(mut sh, n) } else { f.sheet(mut sh, n) }; f.clip = .None }
+    f.layer = BARS
+    f.shelf_foot(mut sh, n)
+    f.head(mut sh)
+}
+
+/// Covers in rows, each in its own shape, standing on the same line.
+fn Face.sheet(mut f: Face, mut sh: ui.Window, n: u64) needs { ui.WindowHost } {
+    let th = f.th()
+    let pad = 24.0
+    let gap = 12.0
+    let cols = std.num.clamp(f.s.set.tiles, 1, std.num.max((f.w / 130.0).to_u64(), 1))
+    f.s.shelf.cols = cols
+    let cw = (f.w - pad * 2.0 - gap * (cols - 1).to_f64()) / cols.to_f64()
+    let inner = std.f64.min(cw * 0.09, 18.0)
+    let tw = cw - inner * 2.0
+    let tall = (tw * 1.36).round()
+    let step = tall + inner + 62.0
+    let top = HEAD + 14.0
+    let low = f.h - FOOT
+    f.roll("shelf ${f.s.shelf.dir}", f.s.shelf.at, n, cols, step, top, low, std.f64.min(step * 0.3, std.f64.max((low - top - step) * 0.5, 0.0)))
+    for i in 0..n {
+        let x = pad + (i % cols).to_f64() * (cw + gap)
+        let y = top + (i / cols).to_f64() * step - f.lib_top
+        if y + step < 0.0 || y > f.h { continue }
+        let q = f.s.shelf.all[f.s.shelf.shown[i]].clone()
+        let cell = box(x, y, cw, step - gap)
+        let here = i == f.s.shelf.at
+        let over = f.hover(cell)
+        if here { f.pieces.push(Piece { at: cell, kind: .Fill(Fill { tint: tensei.mix(th.ground, th.accent, 0.2), corner: 15.0 }), layer: 0, glide: "tile", drift: 0.0 - f.lib_top, clip: f.clip }) }
+        else if over { f.fill(cell, Fill { tint: tensei.mix(th.ground, th.text, 0.05), corner: 15.0 }) }
+        let r = f.cover(mut sh, q.path, q.when, box(x + inner, y + inner, tw, tall), 3.0, if over { 1.5 } else { 0.0 })
+        // How far it was read, along its foot.
+        if q.far > 0 {
+            let l = box(r.x + 7.0, r.y + r.h - 9.0, r.w - 14.0, 3.0)
+            f.fill(l, Fill { tint: 0x0b0c10, alpha: 0.2, corner: 1.5 })
+            f.fill(box(l.x, l.y, std.f64.max(l.w * std.num.min(q.far, 100).to_f64() / 100.0, 3.0), 3.0), Fill { tint: th.accent, corner: 1.5 })
+        }
+        if q.picked { let b = box(r.x + 8.0, r.y + 8.0, 22.0, 22.0); f.fill(b, Fill { tint: th.accent, corner: 11.0, lift: 0.3 }); f.icon(mut sh, "check", box(b.x + 4.5, b.y + 4.5, 13.0, 13.0), ink_on(th.accent)) }
+        let (t, k) = cut_name(sh, tensei.bare(q.name), cw - 18.0, 12.5, if here { MEDIUM } else { SANS })
+        let ty = y + inner + tall + 17.0
+        let _ = f.words(sh, x + (cw - k) * 0.5, ty, k + 3.0, t, 12.5, if here { MEDIUM } else { SANS }, if here { th.strong } else { th.text })
+        f.words_mid(sh, x + cw * 0.5, ty + 17.0, cw - 18.0, if q.locked { "Locked" } else if q.pages > 0 { if q.pages == 1 { "1 page" } else { "${q.pages} pages" } } else { tensei.weight(q.size) }, 11.0, SANS, th.muted)
+        f.zone(cell, .Tile(i))
+    }
+}
+
+/// The same as a list.
+fn Face.lines(mut f: Face, mut sh: ui.Window, n: u64) needs { ui.WindowHost } {
+    let th = f.th()
+    f.s.shelf.cols = 1
+    let step = 44.0
+    let top = HEAD + 10.0
+    let low = f.h - FOOT
+    f.roll("lines ${f.s.shelf.dir}", f.s.shelf.at, n, 1, step, top, low, step)
+    let w = std.f64.min(f.w - 32.0, 1100.0)
+    let x0 = ((f.w - w) * 0.5).round()
+    for i in 0..n {
+        let y = top + i.to_f64() * step - f.lib_top
+        if y + step < 0.0 || y > f.h { continue }
+        let q = f.s.shelf.all[f.s.shelf.shown[i]].clone()
+        let b = box(x0, y, w, step - 2.0)
+        let here = i == f.s.shelf.at
+        if here { f.pieces.push(Piece { at: b, kind: .Fill(Fill { tint: tensei.mix(th.ground, th.accent, 0.2), corner: 10.0 }), layer: 0, glide: "tile", drift: 0.0 - f.lib_top, clip: f.clip }) } else if f.hover(b) { f.fill(b, Fill { tint: tensei.mix(th.ground, th.text, 0.05), corner: 10.0 }) }
+        let mid = y + (step - 2.0) * 0.5
+        let _ = f.cover(mut sh, q.path, q.when, box(b.x + 12.0, y + 5.0, 25.0, step - 12.0), 2.0, 0.0)
+        if q.picked { f.fill(box(b.x + 15.0, mid - 9.0, 18.0, 18.0), Fill { tint: th.accent, corner: 9.0 }); f.icon(mut sh, "check", box(b.x + 18.5, mid - 5.5, 11.0, 11.0), ink_on(th.accent)) }
+        let right = b.x + b.w - 14.0
+        if w > 560.0 {
+            let _ = f.words_end(sh, right, mid, 90.0, tensei.day_of(q.when), 12.0, SANS, th.muted)
+            let _ = f.words_end(sh, right - 96.0, mid, 90.0, tensei.weight(q.size), 12.0, SANS, th.muted)
+            let _ = f.words_end(sh, right - 186.0, mid, 90.0, if q.locked { "Locked" } else if q.pages == 1 { "1 page" } else if q.pages > 0 { "${q.pages} pages" } else { "" }, 12.0, SANS, th.muted)
+            if q.far > 0 { let l = box(right - 350.0, mid - 1.5, 60.0, 3.0); f.fill(l, Fill { tint: tensei.mix(th.ground, th.text, 0.16), corner: 1.5 }); f.fill(box(l.x, l.y, std.f64.max(60.0 * std.num.min(q.far, 100).to_f64() / 100.0, 3.0), 3.0), Fill { tint: th.accent, corner: 1.5 }) }
+            right -= 370.0
+        }
+        let (t, k) = cut_name(sh, tensei.bare(q.name), right - b.x - 66.0, 13.0, if here { MEDIUM } else { SANS })
+        let _ = f.words(sh, b.x + 50.0, mid, k + 3.0, t, 13.0, if here { MEDIUM } else { SANS }, if here { th.strong } else { th.text })
+        f.zone(b, .Tile(i))
+    }
+}
+
+fn Face.shelf_foot(mut f: Face, mut sh: ui.Window, n: u64) needs { ui.WindowHost } {
+    if n == 0 { return }
+    let th = f.th()
+    let on = f.bar_tint()
+    let y = f.h - FOOT
+    let mid = y + FOOT * 0.5
+    f.zone(box(0.0, y, f.w, FOOT), .Edge)
+    f.fill(box(0.0, y, f.w, FOOT), f.bar())
+    f.fill(box(0.0, y, f.w, 1.0), Fill { tint: tensei.mix(on, th.text, 0.09) })
+    let right = f.w - 16.0
+    if !f.s.set.compact {
+        let most: u64 = 9
+        let line = 84.0
+        let a = box(f.w - 10.0 - 28.0 * 2.0 - line - 12.0, mid - 13.0, 28.0, 26.0)
+        let b = box(f.w - 10.0 - 28.0, mid - 13.0, 28.0, 26.0)
+        if f.button_icon(mut sh, a, "less", false, .Size(std.num.min(f.s.set.tiles + 1, most))) { f.tip(sh, a.x + 14.0, y - 34.0, "Smaller", "_") }
+        if f.button_icon(mut sh, b, "more", false, .Size(std.num.max(f.s.set.tiles, 3) - 1)) { f.tip(sh, b.x + 14.0, y - 34.0, "Larger", "+") }
+        let r = box(a.x + 34.0, mid - 1.5, line, 3.0)
+        let p = (most - std.num.min(f.s.set.tiles, most)).to_f64() / (most - 2).to_f64()
+        f.fill(r, Fill { tint: tensei.mix(on, th.text, 0.16), corner: 1.5 })
+        f.slide_fill("tiles", box(r.x, r.y, std.f64.max(line * p, 3.0), 3.0), Fill { tint: th.accent, corner: 1.5 })
+        f.slide_fill("knob", box(r.x + line * p - 5.5, mid - 5.5, 11.0, 11.0), Fill { tint: th.strong, corner: 5.5, lift: 0.12 })
+        for i in 0..most - 1 { f.zone(box(r.x + line * (i.to_f64() - 0.5) / (most - 2).to_f64(), mid - 13.0, line / (most - 2).to_f64(), 26.0), .Size(most - i)) }
+        right = a.x - 18.0
+    }
+    let x = 16.0
+    let picked = 0u64
+    for q in f.s.shelf.all { if q.picked { picked += 1 } }
+    if picked > 0 { x = f.pill(sh, x, mid, "$picked chosen", true) + 14.0 }
+    let .Some(q) = f.s.shelf.here() else { return }
+    let (t, k) = cut_name(sh, q.name, std.f64.max((right - x) * 0.55, 60.0), 12.5, MEDIUM)
+    x += f.words(sh, x, mid, k + 2.0, t, 12.5, MEDIUM, th.strong) + 14.0
+    let more: Vec<str> = [tensei.weight(q.size)]
+    if q.far > 0 { more.push("${std.num.min(q.far, 100)}% read") }
+    for m in more { let k = wide(sh, m, 12.0, SANS); if x + k > right { break }; let _ = f.words(sh, x, mid, k + 3.0, m, 12.0, SANS, tensei.mix(on, th.text, 0.6)); x += k + 16.0 }
+}
+
+/// Where one begins: the painting, a word of greeting, and every PDF on this Mac by a few letters of its name.
+fn Face.home(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    if f.glassy() { f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: th.ground, alpha: 0.35 }) } else { f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: th.ground }); f.scene(mut sh) }
+    f.layer = BARS
+    f.head(mut sh)
+    if !(f.s.mode is .Home) { return }
+    let w = std.f64.min(580.0, f.w - 40.0)
+    let each = 46.0
+    let n = f.s.rows.len()
+    let hello = 96.0
+    let most = std.num.clamp(((f.h - hello - 130.0) / each).to_u64(), 1, 7)
+    let rows = std.num.clamp(n, 1, most)
+    let h = 46.0 + rows.to_f64() * each + 14.0
+    // As tall as with all its rows, so that it stays where it is while one types.
+    let full = 46.0 + most.to_f64() * each + 14.0
+    let top = std.f64.max(((f.h - full - hello) * 0.42 + hello).round(), HEAD + 70.0)
+    let at = box(((f.w - w) * 0.5).round(), top, w, h)
+    let gw = wide(sh, f.hello, 32.0, SHOW) + 56.0
+    f.fill(box((f.w - gw) * 0.5, top - 82.0, gw, 58.0), Fill { tint: th.panel, alpha: 0.86, corner: 29.0 })
+    f.words_mid(sh, f.w * 0.5, top - 53.0, f.w - 40.0, f.hello.clone(), 32.0, SHOW, th.strong)
+    f.fill(at, Fill { tint: th.panel, alpha: if f.glassy() { 0.8 } else { 0.96 }, corner: 16.0, edge: .Some(tensei.mix(th.panel, th.text, 0.12)), lift: 1.0 })
+    // The Mac's own window, for everything else.
+    let k = wide(sh, "Browse…", 12.0, MEDIUM)
+    let b = box(at.x + w - k - 32.0, at.y + 10.0, k + 20.0, 26.0)
+    let over = f.hover(b)
+    f.fill(b, Fill { tint: tensei.mix(th.panel, th.text, if over { 0.14 } else { 0.07 }), corner: 7.0 })
+    let _ = f.words(sh, b.x + 10.0, b.y + 13.0, k + 4.0, "Browse…", 12.0, MEDIUM, th.text)
+    f.zone(b, .Pick)
+    if over { f.tip(sh, b.x + b.w * 0.5, b.y + 32.0, "Any file or folder", "⇧ ⌘ O") }
+    f.field(mut sh, box(at.x + 2.0, at.y, w - k - 40.0, 46.0), "find", "Find a PDF, or type a path", if f.s.looking { "Looking…" } else if n > 0 { "$n" } else { "" })
+    f.hair(at.x + 1.0, at.y + 46.0, w - 2.0)
+    let first = f.first_row(f.s.row, rows, n)
+    if n == 0 { f.words_mid(sh, at.x + w * 0.5, at.y + 53.0 + each * 0.5, w - 40.0, if f.s.looking { "Looking for your PDFs…" } else if !f.s.line.text.is_empty() { "Nothing by that name" } else { "Type a path, such as ~/Documents/, or drop a PDF here" }, 13.0, SANS, th.muted) }
+    for r in 0..rows {
+        let i = first + r
+        if i >= n { break }
+        let q = box(at.x + 7.0, at.y + 53.0 + r.to_f64() * each, w - 14.0, each - 1.0)
+        let on = f.row(q, i)
+        f.file_row(mut sh, i, q, on)
+    }
+    f.along(at, 53.0, first, rows, n, "rows")
+}
+
+/// Page `i` small, as large as fits into `at`, in the middle of it. Says where it is.
+fn Face.thumb(mut f: Face, mut sh: ui.Window, d: u64, i: u64, at: tensei.Box4) -> tensei.Box4 needs { ui.WindowHost } {
+    if i >= f.s.docs[d].len() { return at }
+    let g = f.s.docs[d].geo(i)
+    let (pw, ph) = g.size()
+    let k = std.f64.min(at.w / pw, at.h / ph)
+    let (w, h) = (pw * k, ph * k)
+    let r = box(at.x + (at.w - w) * 0.5, at.y + (at.h - h) * 0.5, w, h)
+    let look = f.look()
+    f.fill(r, Fill { tint: if look.tint { look.paper } else { 0xffffff }, corner: 2.0, lift: if w > 70.0 { 0.28 } else { 0.1 } })
+    let slot = slot_of(f.s.docs[d], i, true)
+    // In steps, so that a window that grows a little doesn't have all of them drawn anew.
+    let side = ((w * f.scale / 60.0).ceil() * 60.0)
+    let q = side / pw
+    let sheet = f.s.docs[d].sheets[i].clone()
+    let stamp = std.hash.xxh64("${tensei.sign_of(sheet)} ${look.tint} ${look.paper} ${look.ink} ${g.turn}", 5)
+    let have = f.tex_at(slot)
+    let good = if have is .Some(t) { f.tex[t].stamp == stamp && f.tex[t].w + 1.0 >= side } else { false }
+    if !good && !f.asked_for(slot, stamp) {
+        f.want(slot, stamp, sheet.marks.len(), .Page { slot, stamp, file: f.s.docs[d].file(i), sheet: sheet.clone(), geo: g, look: leaf.Look { k: q, w: std.num.max(side.to_u64(), 1), h: std.num.max((ph * q).round().to_u64(), 1), ..look } })
+    }
+    if have is .Some(t) { if f.tex[t].w > 0.0 {
+        f.tex[t].last = f.turns
+        let see = f.fresh(f.tex[t].born, FADE_NS)
+        f.pieces.push(Piece { at: r, kind: .Pic { id: f.tex[t].id, corner: 2.0, alpha: see, w: 0.0, h: 0.0 }, layer: f.layer, clip: f.clip })
+    } }
+    let _ = sh
+    r
+}
+
+/// All pages at once.
+fn Face.grid(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    let .Some((_, d)) = f.s.here() else { return }
+    let n = f.s.docs[d].len()
+    let pad = 22.0
+    let gap = 8.0
+    let cols = std.num.clamp(f.s.set.thumbs, 1, std.num.max((f.w / 96.0).to_u64(), 1))
+    f.s.grid_cols = cols
+    let cw = (f.w - pad * 2.0 - gap * (cols - 1).to_f64()) / cols.to_f64()
+    // As tall as most pages want it.
+    let (pw, ph) = f.s.docs[d].geo(std.num.min(1, n - 1)).size()
+    let tw = cw - 24.0
+    let tall = std.f64.min((tw * tensei.clampf(ph / pw, 0.5, 1.5)).round(), std.f64.max(f.h - HEAD - FOOT - 60.0, 80.0))
+    let step = tall + 44.0
+    let top = HEAD + 10.0
+    let low = f.h - FOOT
+    f.roll("grid ${f.s.docs[d].id}", f.s.grid, n, cols, step, top, low, std.f64.min(step * 0.35, std.f64.max((low - top - step) * 0.5, 0.0)))
+    let first = (f.lib_top / step).floor().to_u64() * cols
+    f.clip = .Some(box(0.0, HEAD, f.w, low - HEAD))
+    for i in first..n {
+        let x = pad + (i % cols).to_f64() * (cw + gap)
+        let y = top + (i / cols).to_f64() * step - f.lib_top
+        if y > low { break }
+        let cell = box(x, y, cw, step - 4.0)
+        let here = i == f.s.grid
+        let on = f.s.chosen.contains(i)
+        let back = tensei.mix(th.ground, 0x000000, 0.2)
+        if on { f.fill(cell, Fill { tint: tensei.mix(back, th.accent, 0.34), corner: 12.0 }) }
+        if here { f.pieces.push(Piece { at: cell, kind: .Fill(Fill { tint: tensei.mix(back, th.accent, 0.2), alpha: if on { 0.0 } else { 1.0 }, corner: 12.0, edge: .Some(th.accent), edge_w: 2.0 }), layer: 0, glide: "page", drift: 0.0 - f.lib_top, clip: f.clip }) } else if !on && f.hover(cell) { f.fill(cell, Fill { tint: tensei.mix(back, th.text, 0.08), corner: 12.0 }) }
+        let _ = f.thumb(mut sh, d, i, box(x + 12.0, y + 10.0, tw, tall))
+        f.words_mid(sh, x + cw * 0.5, y + 10.0 + tall + 15.0, cw, "${i + 1}", 11.5, if here { BOLD } else { SANS }, if here || on { th.strong } else { th.muted })
+        f.zone(cell, .Sheet(i))
+    }
+    f.clip = .None
+}
+
+/// The list at the side: chapters, or everything that was marked.
+fn Face.side(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    let .Some((_, d)) = f.s.here() else { return }
+    let w = f.side_wide()
+    let top = if f.barred() { HEAD } else { 0.0 }
+    let low = if f.barred() { f.h - FOOT } else { f.h }
+    let on = f.bar_tint()
+    f.fill(box(0.0, top, w, low - top), f.bar())
+    f.fill(box(w - 1.0, top, 1.0, low - top), Fill { tint: tensei.mix(on, th.text, 0.09) })
+    f.zone(box(0.0, top, w, low - top), .Edge)
+    let notes = f.s.beside is .Some(.Notes)
+    let n = if notes { f.s.notes.len() } else { f.s.docs[d].facts.chapters.len() }
+    let _ = f.words(sh, 18.0, top + 24.0, w - 90.0, if notes { "Highlights and notes" } else { "Contents" }, 13.0, BOLD, th.strong)
+    if n > 0 && notes { let _ = f.words_end(sh, w - 18.0, top + 24.0, 60.0, "$n", 12.0, SANS, th.muted) }
+    if n == 0 { let ty = top + 60.0; for l in wrapped(sh, "Nothing yet. v chooses words, s highlights them, c adds a comment.", w - 36.0, 12.5, SANS, 6) { let _ = f.words(sh, 18.0, ty, w - 30.0, l, 12.5, SANS, th.muted); ty += 19.0 }; return }
+    let from = top + 46.0
+    let mine = f.s.mode is .Side
+    let now = if mine || notes { f.s.side_at } else { f.s.chapter_at(d, f.s.page()) ?? 0 }
+    // How tall each is.
+    let all: Vec<f64> = []
+    let lines: Vec<Vec<str>> = []
+    let said: Vec<Vec<str>> = []
+    for i in 0..n {
+        if !notes { all.push(29.0); continue }
+        let q = f.s.notes[i].clone()
+        let a = if q.quote.is_empty() { [] } else { wrapped(sh, q.quote, w - 52.0, 12.0, SANS, 3) }
+        let b = if q.text.is_empty() { [] } else { wrapped(sh, q.text, w - 52.0, 12.0, MEDIUM, 4) }
+        all.push(36.0 + (a.len() + b.len()).to_f64() * 17.0)
+        lines.push(a)
+        said.push(b)
+    }
+    let sum = 0.0f64
+    let (y0, y1) = (0.0f64, 0.0f64)
+    for i in 0..n { if i == now { y0 = sum; y1 = sum + all[i] }; sum += all[i] }
+    let room = low - from
+    let mark = "$notes $now $n $mine"
+    if mark != f.side_of { f.side_of = mark; if y0 < f.side_top + 30.0 { f.side_top = y0 - 30.0 } else if y1 > f.side_top + room - 40.0 { f.side_top = y1 - room + 40.0 } }
+    f.side_top = tensei.clampf(f.side_top, 0.0, std.f64.max(sum + 10.0 - room, 0.0))
+    f.clip = .Some(box(0.0, from, w, room))
+    let y = from - f.side_top
+    for i in 0..n {
+        let h = all[i]
+        let b = box(8.0, y, w - 16.0, h - 1.0)
+        y += h
+        if b.y + h < from { continue }
+        if b.y > low { break }
+        let here = i == now
+        let over = f.hover(b) && f.y >= from
+        if here { f.pieces.push(Piece { at: b, kind: .Fill(Fill { tint: tensei.mix(on, if mine { th.accent } else { th.text }, if mine { 0.2 } else { 0.08 }), corner: 8.0 }), layer: f.layer, clip: f.clip }) } else if over { f.fill(b, Fill { tint: tensei.mix(on, th.text, 0.05), corner: 8.0 }) }
+        if b.y >= from - h { f.zone(b.meet(box(0.0, from, w, room)), .Side(i)) }
+        if notes {
+            let q = f.s.notes[i].clone()
+            f.fill(box(b.x + 8.0, b.y + 9.0, 3.0, h - 19.0), Fill { tint: q.tint, corner: 1.5 })
+            let _ = f.words(sh, b.x + 20.0, b.y + 15.0, w - 100.0, q.sort, 11.0, MEDIUM, th.muted)
+            let _ = f.words_end(sh, b.x + b.w - 10.0, b.y + 15.0, 60.0, "${q.page + 1}", 11.0, SANS, th.muted)
+            let ty = b.y + 33.0
+            for l in lines[i] { let _ = f.words(sh, b.x + 20.0, ty, w - 40.0, l, 12.0, SANS, th.text); ty += 17.0 }
+            for l in said[i] { let _ = f.words(sh, b.x + 20.0, ty, w - 40.0, l, 12.0, MEDIUM, th.strong); ty += 17.0 }
+        } else {
+            let c = f.s.docs[d].facts.chapters[i].clone()
+            let x = b.x + 10.0 + std.num.min(c.deep, 5).to_f64() * 14.0
+            let t = "${c.page + 1}"
+            let tw = wide(sh, t, 11.0, SANS)
+            let _ = f.words(sh, b.x + b.w - 10.0 - tw, b.y + 14.0, tw + 3.0, t, 11.0, SANS, th.muted)
+            let _ = f.words(sh, x, b.y + 14.0, b.x + b.w - tw - 18.0 - x, c.name, 12.5, if c.deep == 0 { MEDIUM } else { SANS }, if here { th.strong } else if c.deep == 0 { th.text } else { tensei.mix(on, th.text, 0.82) })
+        }
+    }
+    f.clip = .None
+}
+
+/// A part of a page, made ready to show.
+fn Face.studio(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
+    let th = f.th()
+    f.ground()
+    f.layer = 0
+    let room = box(28.0, HEAD + 24.0, f.w - 56.0, f.h - HEAD - FOOT - 48.0)
+    if f.s.studio.pic is .Some(p) {
+        let d = f.s.dressing()
+        let (w, h) = (p.w.to_f64() + d.pad * 2.0, p.h.to_f64() + d.pad * 2.0)
+        let k = std.f64.min(std.f64.min(room.w / w, room.h / h), 1.6 / f.scale)
+        let at = box((room.x + (room.w - w * k) * 0.5).round(), (room.y + (room.h - h * k) * 0.5).round(), w * k, h * k)
+        f.canvas = box(at.x + d.pad * k, at.y + d.pad * k, p.w.to_f64() * k, p.h.to_f64() * k)
+        f.canvas_k = k
+        f.zone(at, .Canvas)
+        let turn = f.s.studio.drawn
+        if f.held_as(6, turn) is .None { if f.s.studio.shown is .Some(i) { let _ = f.hold(mut sh, 6, turn, i.clone()) } }
+        if f.held_as(6, turn) is .Some(t) { f.pic(t, at, 1.0) }
+        if f.s.studio.picked is .Some(i) { if i < f.s.studio.marks.len() {
+            let b = f.s.studio.marks[i].bounds()
+            let r = box(f.canvas.x + b.x * k, f.canvas.y + f.canvas.h - (b.y + b.h) * k, b.w * k, b.h * k).grow(7.0)
+            f.fill(r, Fill { alpha: 0.0, corner: 6.0, edge: .Some(th.accent), edge_w: 1.25, edge_alpha: 0.85 })
+        } }
+    }
+    f.layer = BARS
+    f.foot(mut sh)
+    f.head(mut sh)
+}

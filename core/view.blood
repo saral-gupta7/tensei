@@ -1,0 +1,340 @@
+/// One look into a file: which pages are where, how large, and how far it is scrolled. Two may look into the same file.
+namespace tensei
+
+/// Pages one under the other, two side by side, or one at a time.
+@derive(Copy, Eq)
+pub enum Flow { Long, Twin, One }
+@derive(Copy, Eq)
+pub enum Fit { Auto, Width, Page, Free }
+
+/// A place in a file: a page, and how far down it, in parts of the page.
+@derive(Copy, Eq)
+pub struct Stop { pub page: u64 = 0, pub down: f64 = 0.0 }
+
+pub struct View {
+    pub pane: u64
+    pub doc: u64
+    pub flow: Flow = .Long
+    pub fit: Fit = .Auto
+    /// Points of the window to a point of the page.
+    pub zoom: f64 = 1.0
+    pub trim: bool = false
+    /// How far it is scrolled now, and where that is going.
+    pub x: f64 = 0.0, pub y: f64 = 0.0
+    pub to_x: f64 = 0.0, pub to_y: f64 = 0.0
+    pub w: f64 = 800.0, pub h: f64 = 600.0
+    /// The whole of it, and where each page is on it.
+    pub wide: f64 = 0.0, pub tall: f64 = 0.0
+    pub pages: Vec<Box4> = []
+    /// The page that shows when it is one at a time, and otherwise the one that is read.
+    pub at: u64 = 0
+    stamp: u64 = 0
+    ready: bool = false
+    pub part: [f64; 4] = [0.0, 0.0, 1.0, 1.0]
+    /// Where one came from, and where one had gone on to.
+    past: Vec<Stop> = []
+    next: Vec<Stop> = []
+}
+
+const PAD: f64 = 22.0
+const GAP: f64 = 14.0
+/// No wider than this by itself: longer lines are hard to read.
+const NICE: f64 = 900.0
+
+pub fn View.like(v: View, pane: u64) -> View { let n = v.clone(); n.pane = pane; n }
+
+fn seen_part(d: Doc, trim: bool) -> [f64; 4] {
+    if !trim { return [0.0, 0.0, 1.0, 1.0] }
+    if d.part is .Some(p) { p } else { [0.0, 0.0, 1.0, 1.0] }
+}
+
+fn size_of(d: Doc, i: u64, p: [f64; 4]) -> (f64, f64) { let (w, h) = d.geo(i).size(); (w * (p[2] - p[0]), h * (p[3] - p[1])) }
+
+fn by_size(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// The size most pages have.
+fn usual(d: Doc, p: [f64; 4]) -> (f64, f64) {
+    let ws: Vec<f64> = []
+    let hs: Vec<f64> = []
+    let n = d.len()
+    let each = std.num.max(n / 200, 1)
+    let i: u64 = 0
+    while i < n { let (w, h) = size_of(d, i, p); ws.push(w); hs.push(h); i += each }
+    if ws.len() == 0 { return (612.0, 792.0) }
+    ws.sort_by { a, b => by_size(a, b) }
+    hs.sort_by { a, b => by_size(a, b) }
+    (std.f64.max(ws[ws.len() / 2], 1.0), std.f64.max(hs[hs.len() / 2], 1.0))
+}
+
+/// Which pages stand beside page `i` when there are two: the first is alone, as in a book.
+fn twin_first(i: u64) -> u64 { if i == 0 { 0 } else { (i - 1) / 2 * 2 + 1 } }
+
+/// How large a point of the page is to be.
+fn View.scale(v: View, d: Doc) -> f64 {
+    if v.fit is .Free { return clampf(v.zoom, 0.08, 12.0) }
+    let (w, h) = if v.flow is .One { size_of(d, std.num.min(v.at, std.num.max(d.len(), 1) - 1), v.part) } else { usual(d, v.part) }
+    let two = v.flow is .Twin && d.len() > 1
+    let broad = if two { w * 2.0 } else { w }
+    let side = std.f64.min(PAD, v.w * 0.04)
+    let room = std.f64.max(v.w - side * 2.0 - (if two { GAP * 0.5 } else { 0.0 }), 40.0)
+    let by_w = room / std.f64.max(broad, 1.0)
+    let by_h = std.f64.max(v.h - PAD * 2.0, 40.0) / std.f64.max(h, 1.0)
+    let k = match v.fit {
+        .Width => by_w
+        .Page => std.f64.min(by_w, by_h)
+        _ => if v.flow is .One && w > h { std.f64.min(by_w, by_h) } else { std.f64.min(by_w, (if two { NICE * 1.7 } else { NICE }) / broad) }
+    }
+    clampf(k, 0.08, 12.0)
+}
+
+/// Puts the pages where they go when anything about them changed. What was at the top stays there.
+pub fn View.settle(mut v: View, d: Doc) {
+    if !d.ready || d.len() == 0 { return }
+    v.part = seen_part(d, v.trim)
+    if v.at >= d.len() { v.at = d.len() - 1 }
+    let one = if v.flow is .One { v.at } else { 0 }
+    let mark = std.hash.xxh64("${v.flow is .Long} ${v.flow is .One} $one ${v.fit is .Auto} ${v.fit is .Width} ${v.fit is .Page} ${v.fit is .Free} ${if v.fit is .Free { v.zoom } else { 0.0 }} ${v.w} ${v.h} ${v.part[0]} ${v.part[1]} ${v.part[2]} ${v.part[3]}", d.shape())
+    if mark == v.stamp { return }
+    let hold = if v.ready { v.stop() } else { Stop { page: v.at } }
+    let ax = if v.wide > v.w + 0.5 { (v.x + v.w * 0.5) / v.wide } else { 0.5 }
+    v.stamp = mark
+    let k = v.scale(d)
+    v.zoom = k
+    let all: Vec<Box4> = []
+    let n = d.len()
+    let y = PAD
+    let wide = v.w
+    if v.flow is .One {
+        let (w, h) = size_of(d, v.at, v.part)
+        wide = std.f64.max(w * k + PAD * 2.0, v.w)
+        let top = std.f64.max((v.h - h * k) * 0.5, PAD)
+        for i in 0..n { let (pw, ph) = size_of(d, i, v.part); all.push(box((wide - pw * k) * 0.5, top, pw * k, ph * k)) }
+        v.tall = std.f64.max(h * k + PAD * 2.0, v.h)
+        v.wide = wide
+        v.pages = move all
+        if !v.ready { v.x = 0.0; v.y = 0.0; v.to_x = 0.0; v.to_y = 0.0 }
+    } else {
+        let two = v.flow is .Twin
+        let i: u64 = 0
+        // How wide the widest row is, so that all of them stand on one line down the middle.
+        while i < n { let (w, _) = size_of(d, i, v.part); let row = w * k; if two && i > 0 && i + 1 < n { let (q, _) = size_of(d, i + 1, v.part); row += q * k + GAP * 0.5; i += 1 }; wide = std.f64.max(wide, row + PAD * 2.0); i += 1 }
+        // One page that is far wider than the rest doesn't push them all aside.
+        i = 0
+        while i < n {
+            let (w, h) = size_of(d, i, v.part)
+            if two && i > 0 && i + 1 < n {
+                let (q, r) = size_of(d, i + 1, v.part)
+                let row = (w + q) * k + GAP * 0.5
+                let high = std.f64.max(h, r) * k
+                let x = (wide - row) * 0.5
+                all.push(box(x, y + (high - h * k) * 0.5, w * k, h * k))
+                all.push(box(x + w * k + GAP * 0.5, y + (high - r * k) * 0.5, q * k, r * k))
+                y += high + GAP
+                i += 2
+            } else {
+                all.push(box((wide - w * k) * 0.5, y, w * k, h * k))
+                y += h * k + GAP
+                i += 1
+            }
+        }
+        y += PAD - GAP
+        // A file of a page or two stands in the middle.
+        if y < v.h { let off = (v.h - y) * 0.5; for b in mut all { b.y += off }; y = v.h }
+        v.tall = y
+        v.wide = wide
+        v.pages = move all
+    }
+    let first = !v.ready
+    v.ready = true
+    v.put(hold)
+    v.to_x = clampf(ax * v.wide - v.w * 0.5, 0.0, std.f64.max(v.wide - v.w, 0.0))
+    v.x = v.to_x
+    if first { v.y = v.to_y }
+}
+
+/// A number that changes when the pages do in number, order or size.
+pub fn Doc.shape(d: Doc) -> u64 { std.hash.xxh64("${d.id} ${d.rev} ${d.turn} ${d.ready}", d.sheets.len()) }
+
+fn View.keep_in(mut v: View) {
+    v.to_y = clampf(v.to_y, 0.0, std.f64.max(v.tall - v.h, 0.0))
+    v.to_x = clampf(v.to_x, 0.0, std.f64.max(v.wide - v.w, 0.0))
+}
+
+/// What is at the top now.
+pub fn View.stop(v: View) -> Stop {
+    if v.pages.len() == 0 { return Stop { page: v.at } }
+    if v.flow is .One { let b = v.pages[std.num.min(v.at, v.pages.len() - 1)]; return Stop { page: v.at, down: clampf((v.to_y - b.y + PAD) / std.f64.max(b.h, 1.0), 0.0, 1.0) } }
+    let i = v.first_at(v.to_y + PAD)
+    let b = v.pages[i]
+    Stop { page: i, down: (v.to_y + PAD - b.y) / std.f64.max(b.h, 1.0) }
+}
+
+/// Goes there at once.
+pub fn View.put(mut v: View, s: Stop) { v.aim(s); v.y = v.to_y; v.x = v.to_x }
+
+/// Goes there, in a moment.
+pub fn View.aim(mut v: View, s: Stop) {
+    if v.pages.len() == 0 { v.at = s.page; return }
+    let i = std.num.min(s.page, v.pages.len() - 1)
+    let b = v.pages[i]
+    if v.flow is .One && i != v.at { v.at = i; v.y = 0.0 }
+    v.at = i
+    v.to_y = b.y + b.h * s.down - PAD
+    v.keep_in()
+    // Far away it isn't rolled past every page: the last stretch is enough to see where it went.
+    let far = v.to_y - v.y
+    if far.abs() > v.h * 1.6 { v.y = v.to_y - (if far > 0.0 { v.h * 0.35 } else { 0.0 - v.h * 0.35 }) }
+}
+
+/// The last page that begins at or over `y`, of those in the left column.
+fn View.first_at(v: View, y: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = v.pages.len()
+    while lo + 1 < hi { let m = (lo + hi) / 2; if v.pages[m].y <= y + 0.5 { lo = m } else { hi = m } }
+    if v.flow is .Twin { let f = twin_first(lo); if f < v.pages.len() { return f } }
+    lo
+}
+
+/// The page that is read: the one a third down the view.
+pub fn View.here(v: View) -> u64 {
+    if v.pages.len() == 0 || v.flow is .One { return v.at }
+    if v.to_y >= v.tall - v.h - 1.0 && v.tall > v.h * 1.2 { return v.pages.len() - 1 }
+    let i = v.first_at(v.to_y + std.f64.min(v.h * 0.34, 260.0))
+    // Two of them are half and half: the one that was gone to stays the one.
+    if v.flow is .Twin && v.at == i + 1 && twin_first(v.at) == i { return v.at }
+    i
+}
+
+/// Pages in sight, and where they are in the room of the view. `more` looks further, over and under it.
+pub fn View.seen(v: View, more: f64) -> Vec<(u64, Box4)> {
+    let out: Vec<(u64, Box4)> = []
+    if v.pages.len() == 0 { return out }
+    if v.flow is .One { let b = v.pages[v.at]; out.push((v.at, box(b.x - v.x, b.y - v.y, b.w, b.h))); return out }
+    let i = v.first_at(v.y - more)
+    if i > 1 { i -= 2 } else { i = 0 }
+    while i < v.pages.len() {
+        let b = v.pages[i]
+        if b.y > v.y + v.h + more { break }
+        if b.y + b.h >= v.y - more { out.push((i, box(b.x - v.x, b.y - v.y, b.w, b.h))) }
+        i += 1
+    }
+    out
+}
+
+/// Moves it by so much. In a file that shows one page at a time, the end of a page leads to the next.
+pub fn View.scroll(mut v: View, dx: f64, dy: f64, n: u64, at_once: bool) {
+    let was = v.to_y
+    v.to_y += dy
+    v.to_x += dx
+    v.keep_in()
+    if v.flow is .One && dy != 0.0 && (v.to_y - was).abs() < 0.5 {
+        if dy > 0.0 && v.at + 1 < n { v.at += 1; v.stamp = 0; v.y = 0.0; v.to_y = 0.0; return }
+        if dy < 0.0 && v.at > 0 { v.at -= 1; v.stamp = 0; v.y = 1.0e9; v.to_y = 1.0e9; v.ready = true; return }
+    }
+    if at_once { v.y = v.to_y; v.x = v.to_x }
+    v.at = v.here()
+}
+
+/// A page on, or back.
+pub fn View.leaf_by(mut v: View, by: i64, n: u64) {
+    if n == 0 { return }
+    let here = v.here()
+    let to = if v.flow is .Twin {
+        let f = twin_first(here)
+        if by > 0 { let q = f; for _ in 0..by { q = if q == 0 { 1 } else { q + 2 } }; if q >= n { f } else { q } } else { let q = f; for _ in by..0i64 { q = if q <= 1 { 0 } else { q - 2 } }; q }
+    } else {
+        // Halfway down a page, one back is its top.
+        let s = v.stop()
+        if by < 0 && !(v.flow is .One) && s.page == here && s.down > 0.12 { step(here, by + 1, n) } else { step(here, by, n) }
+    }
+    v.aim(Stop { page: to })
+}
+
+/// Remembers where one is before going far.
+pub fn View.mark_way(mut v: View) { v.past.push(v.stop()); if v.past.len() > 200 { let _ = v.past.try_remove(0) }; v.next = [] }
+pub fn View.way_back(mut v: View) -> bool { let q = v.past.try_pop(); let .Some(s) = q else { return false }; v.next.push(v.stop()); v.aim(s); true }
+pub fn View.way_on(mut v: View) -> bool { let q = v.next.try_pop(); let .Some(s) = q else { return false }; v.past.push(v.stop()); v.aim(s); true }
+
+/// Larger or smaller, with what is at `px`, `py` staying where it is.
+pub fn View.zoom_by(mut v: View, d: Doc, by: f64, px: f64, py: f64) {
+    if v.pages.len() == 0 { return }
+    let was = v.zoom
+    let now = clampf(was * by, 0.08, 12.0)
+    if now == was { return }
+    // The place under the pointer, as a page and a part of it.
+    let i = v.near(px, py)
+    let b = v.pages[i]
+    let fx = (v.x + px - b.x) / std.f64.max(b.w, 1.0)
+    let fy = (v.y + py - b.y) / std.f64.max(b.h, 1.0)
+    v.fit = .Free
+    v.zoom = now
+    v.settle(d)
+    let q = v.pages[i]
+    v.to_x = q.x + q.w * fx - px
+    v.to_y = q.y + q.h * fy - py
+    v.keep_in()
+    v.x = v.to_x
+    v.y = v.to_y
+}
+
+/// The page nearest to a place in the view.
+pub fn View.near(v: View, px: f64, py: f64) -> u64 {
+    let best = v.at
+    let least = 1.0e18
+    for (i, b) in v.seen(40.0) {
+        let dx = std.f64.max(std.f64.max(b.x - px, px - b.x - b.w), 0.0)
+        let dy = std.f64.max(std.f64.max(b.y - py, py - b.y - b.h), 0.0)
+        if dx + dy < least { least = dx + dy; best = i }
+    }
+    std.num.min(best, std.num.max(v.pages.len(), 1) - 1)
+}
+
+/// Where page `i` is in the view.
+pub fn View.page_box(v: View, i: u64) -> Box4 { if i >= v.pages.len() { return Box4 {} }; let b = v.pages[i]; box(b.x - v.x, b.y - v.y, b.w, b.h) }
+
+/// From a place in the view to one on page `i`, in its own points.
+pub fn View.real(v: View, d: Doc, i: u64, px: f64, py: f64) -> leaf.P2 {
+    let b = v.page_box(i)
+    let g = d.geo(i)
+    let (w, h) = g.size()
+    g.real(leaf.p2((px - b.x) / v.zoom + v.part[0] * w, (py - b.y) / v.zoom + v.part[1] * h))
+}
+/// And back again.
+pub fn View.room_of(v: View, d: Doc, i: u64, a: leaf.Area) -> Box4 {
+    let b = v.page_box(i)
+    let g = d.geo(i)
+    let (w, h) = g.size()
+    let s = g.seen_area(a)
+    box(b.x + (s.x - v.part[0] * w) * v.zoom, b.y + (s.y - v.part[1] * h) * v.zoom, s.w * v.zoom, s.h * v.zoom)
+}
+
+/// Brings a place on a page into sight, if it isn't, with some room round it.
+pub fn View.bring(mut v: View, d: Doc, i: u64, a: leaf.Area) {
+    if i >= v.pages.len() { return }
+    if v.flow is .One && v.at != i { v.at = i; v.stamp = 0; v.settle(d) }
+    let r = v.room_of(d, i, a)
+    let top = r.y + v.y
+    let left = r.x + v.x
+    if top < v.to_y + v.h * 0.12 || top + r.h > v.to_y + v.h * 0.82 { v.to_y = top - v.h * 0.33 }
+    if v.wide > v.w && (left < v.to_x + 10.0 || left + r.w > v.to_x + v.w - 10.0) { v.to_x = left - v.w * 0.3 }
+    v.keep_in()
+    let far = v.to_y - v.y
+    if far.abs() > v.h * 1.6 { v.y = v.to_y - (if far > 0.0 { v.h * 0.35 } else { 0.0 - v.h * 0.35 }) }
+    v.at = i
+}
+
+/// Lets it glide on for `dt` seconds. True while it still moves.
+pub fn View.tick(mut v: View, dt: f64, glides: bool) -> bool {
+    if !glides { v.x = v.to_x; v.y = v.to_y; return false }
+    let k = 1.0 - (0.0 - dt * 20.0).exp()
+    v.x += (v.to_x - v.x) * k
+    v.y += (v.to_y - v.y) * k
+    if (v.to_x - v.x).abs() < 0.35 { v.x = v.to_x }
+    if (v.to_y - v.y).abs() < 0.35 { v.y = v.to_y }
+    v.x != v.to_x || v.y != v.to_y
+}
+
+pub fn flow_word(f: Flow) -> str { match f { .Long => "long", .Twin => "twin", .One => "one" } }
+pub fn flow_of(t: str) -> Flow { match t { "twin" => .Twin, "one" => .One, _ => .Long } }
+pub fn fit_word(f: Fit) -> str { match f { .Auto => "auto", .Width => "width", .Page => "page", .Free => "free" } }
+pub fn fit_of(t: str) -> Fit { match t { "width" => .Width, "page" => .Page, "free" => .Free, _ => .Auto } }

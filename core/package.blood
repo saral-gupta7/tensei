@@ -1,0 +1,5 @@
+/// Everything Tensei does that is not a window: pages, marks, keys, commands and themes.
+Package {
+    name: "tensei"
+    deps: [ Dep { name: "image", source: .Blood }, Dep { name: "fuzzy", source: .Blood }, Dep { name: "leaf", allow_ffi: true } ]
+}

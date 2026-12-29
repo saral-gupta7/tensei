@@ -1,0 +1,17 @@
+/// The window.
+Package {
+    name: "tenseiapp"
+    entry: "tenseiapp.main"
+    deps: [
+        Dep { name: "tensei" }
+        Dep { name: "leaf", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["objc_msgSend", "objc_getClass", "object_getClass", "sel_registerName", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "class_replaceMethod", "CFNumberGetValue", "CFNumberCreate", "CFRelease", "CGColorCreateSRGB", "tensei_opened", "tensei_over", "tensei_dropped"]
+        macos: Link { frameworks: ["Foundation", "AppKit", "CoreFoundation", "CoreGraphics", "QuartzCore"] }
+    }
+}

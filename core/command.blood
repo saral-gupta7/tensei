@@ -1,0 +1,603 @@
+/// What can be asked for by name, the lists one chooses from, searching, and the library.
+namespace tensei
+
+/// The lists. `purpose` is what a file is chosen for.
+pub fn Session.menu(mut s: Session, r: Rack) {
+    s.cover(.Menu)
+    s.rack = r
+    s.line = Line {}
+    s.row = 0
+    s.was_theme = s.set.theme
+    if r is .Files { s.purpose = .Read }
+    s.list()
+    if r is .Themes { s.row = s.set.theme }
+    if r is .Orders { for i in 0..s.rows.len() { if s.rows[i].does == s.shelf.order { s.row = i } } }
+}
+
+fn ranked(want: str, names: [str], most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if want.trim().is_empty() { for i in 0..std.num.min(names.len(), most) { out.push(i) }; return out }
+    let m = fuzzy.Matcher.new(.Smart)
+    for r in m.rank_lines(want.trim(), names, most, .Fuzzy) { out.push(r.index) }
+    out
+}
+
+/// Makes the list anew from what is typed.
+pub fn Session.list(mut s: Session) {
+    let want = s.line.text.clone()
+    let out: Vec<Row> = []
+    let names: Vec<str> = []
+    let rack: Rack = if s.mode is .Home { .Files } else { s.rack }
+    match rack {
+        .Actions => {
+            let here = s.here() is .Some(_)
+            for a in ACTIONS { names.push(a.name.clone()) }
+            for i in ranked(want, names, 80) { if here || !ACTIONS[i].page { out.push(Row { label: ACTIONS[i].name.clone(), note: ACTIONS[i].keys.clone(), does: ACTIONS[i].does.clone() }) } }
+        }
+        .Themes => {
+            for t in THEMES { names.push("${t.name} ${t.of}") }
+            for i in ranked(want, names, 60) { out.push(Row { label: THEMES[i].name.clone(), note: if THEMES[i].of.is_empty() { "Its own" } else { THEMES[i].of.clone() }, at: i }) }
+        }
+        .Files => out = s.file_rows(want)
+        .Docs => { for d in s.docs { names.push(d.name.clone()) }; for i in ranked(want, names, 60) { out.push(Row { label: bare(s.docs[i].name), note: s.short(folder_of(s.docs[i].path)), does: s.docs[i].path.clone(), at: s.docs[i].id }) } }
+        .Orders => for (n, k) in [("Name", "name"), ("Newest first", "newest"), ("Largest first", "size"), ("Most pages first", "pages")] { out.push(Row { label: n.clone(), does: k.clone() }) }
+        .Words => out = s.grep_rows.clone()
+        .Lines => ()
+    }
+    s.rows = move out
+    if s.row >= s.rows.len() { s.row = 0 }
+    s.rev += 1
+}
+
+/// Files by what is typed: those that were read last come first. A path shows what is in it.
+fn Session.file_rows(s: Session, want: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    if want.starts_with("/") || want.starts_with("~") { return s.path_rows.clone() }
+    let names: Vec<str> = []
+    let paths: Vec<str> = []
+    let notes: Vec<str> = []
+    for p in s.recent {
+        let there = false
+        for k in s.known { if k.path == p.path { there = true; break } }
+        if !there && s.known.len() > 0 && !s.looking && !s.outside.contains(p.path) { continue }
+        names.push(bare(name_of(p.path)))
+        paths.push(p.path.clone())
+        notes.push(if p.pages > 0 { "${p.page + 1} of ${p.pages}" } else { "" })
+    }
+    let seen = paths.len()
+    for k in s.known { let had = false; for i in 0..seen { if paths[i] == k.path { had = true; break } }; if !had { names.push(bare(k.name)); paths.push(k.path.clone()); notes.push("") } }
+    for i in ranked(want, names, 240) { out.push(Row { label: names[i].clone(), note: s.short(folder_of(paths[i])), does: paths[i].clone(), before: notes[i].clone() }) }
+    out
+}
+
+/// What is in the folder that is typed.
+fn Session.list_path(mut s: Session) needs { std.sys.Fs } {
+    let t = s.line.text.clone()
+    s.path_rows = []
+    if !(t.starts_with("/") || t.starts_with("~")) { return }
+    let full = s.full(t)
+    let (dir, head) = if full.ends_with("/") { (full.clone(), "") } else { (folder_of(full), name_of(full).lower()) }
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    let names: Vec<(str, bool)> = []
+    for f in all { if !f.name.starts_with(".") && f.name.lower().starts_with(head) && (f.kind is .Dir || is_pdf(f.name)) { names.push((f.name.clone(), f.kind is .Dir)) } }
+    names.sort_by { a, b => if a.1 != b.1 { if a.1 { .Less } else { .Greater } } else { natural(a.0, b.0) } }
+    for (n, d) in names { if s.path_rows.len() < 300 { let p = std.path.join(dir, n); s.path_rows.push(Row { label: if d { "$n/" } else { bare(n) }, note: if d { "Folder" } else { "" }, does: if d { "$p/" } else { p } }) } }
+}
+
+/// Has every PDF on this Mac looked for, now and then.
+pub fn Session.look_for_files(mut s: Session) {
+    if s.looking || s.tilde.is_empty() { return }
+    s.looking = true
+    let h = s.tilde.clone()
+    s.queue.push(.Look { roots: ["$h/Documents", "$h/Downloads", "$h/Desktop", "$h/Books", "$h/Library/Mobile Documents/com~apple~CloudDocs"] })
+}
+
+pub fn Session.ask_files(mut s: Session) { s.line = Line {}; s.row = 0; s.rack = .Files; s.purpose = .Read; s.look_for_files(); s.list() }
+
+fn Session.menu_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let n = s.rows.len()
+    let wide = s.rack is .Themes
+    let by: i64 = if wide { s.cols.to_i64() } else { 1 }
+    if k.ctrl && (k.ch == 'n' || k.ch == 'j') || k.ch == DOWN { s.row = step(s.row, by, n); s.moved_row(); return }
+    if k.ctrl && (k.ch == 'p' || k.ch == 'k') || k.ch == UP { s.row = step(s.row, 0 - by, n); s.moved_row(); return }
+    if wide && (k.ch == LEFT || k.ch == RIGHT) { s.row = step(s.row, if k.ch == LEFT { 0 - 1 } else { 1 }, n); s.moved_row(); return }
+    match k.ch {
+        PAGE_DOWN => { s.row = step(s.row, 10, n); s.moved_row() }
+        PAGE_UP => { s.row = step(s.row, 0 - 10, n); s.moved_row() }
+        ESC => { if s.rack is .Themes { s.set.theme = s.was_theme }; s.uncover() }
+        ENTER => s.choose_row()
+        TAB => if s.rack is .Files && s.row < n && (s.line.text.starts_with("/") || s.line.text.starts_with("~")) { let t = s.rows[s.row].does.clone(); s.line = Line.of(s.short(t)); s.list_path(); s.list() } else if s.rack is .Actions && s.row < n { s.line = Line.of(s.rows[s.row].does.clone()); s.list() } else { s.row = round_by(s.row, 1, n); s.moved_row() }
+        BACK_TAB => { s.row = round_by(s.row, 0 - 1, n); s.moved_row() }
+        _ => {
+            if k.ch == RUBOUT && s.line.text.is_empty() { if s.rack is .Themes { s.set.theme = s.was_theme }; s.uncover(); return }
+            if !s.line.key(k) { return }
+            if s.rack is .Words { s.rev += 1; return }
+            s.row = 0
+            if s.rack is .Files { s.list_path() }
+            s.list()
+            s.moved_row()
+        }
+    }
+}
+/// A theme is tried on as soon as the choice rests on it.
+fn Session.moved_row(mut s: Session) { if s.rack is .Themes && s.mode is .Menu && s.row < s.rows.len() { s.set.theme = s.rows[s.row].at }; s.rev += 1 }
+
+pub fn Session.choose_row(mut s: Session) needs { std.sys.Fs } {
+    let typed = s.line.text.trim().clone()
+    if s.rack is .Words && s.mode is .Menu { if typed != s.grep || s.rows.len() == 0 { s.grep_now(); return } }
+    if s.row >= s.rows.len() {
+        if s.rack is .Actions && !typed.is_empty() { s.uncover(); s.run(typed) }
+        else if s.rack is .Files && (typed.starts_with("/") || typed.starts_with("~")) { s.pick_file(s.full(typed)) }
+        return
+    }
+    let r = s.rows[s.row].clone()
+    match s.rack {
+        .Actions => {
+            // A command that was typed out is taken as it is, and so is a number.
+            let w = typed.split(" ")[0].clone()
+            s.uncover()
+            if !typed.is_empty() && (is_command(w) || typed.byte(0) >= '0' && typed.byte(0) <= '9') { s.run(typed) } else { s.run(r.does) }
+        }
+        .Themes => { s.uncover(); s.set.theme = r.at; s.say(THEMES[r.at].name); s.write_state() }
+        .Files => if r.does.ends_with("/") { s.line = Line.of(s.short(r.does)); s.row = 0; s.list_path(); s.list() } else { s.pick_file(r.does) }
+        .Docs => { s.uncover(); s.show(r.at) }
+        .Orders => { s.uncover(); s.shelf.order = r.does.clone(); s.shelf.arrange(); s.say("Sorted by ${r.label.lower()}") }
+        .Words => { let w = s.grep.clone(); s.uncover(); s.goes = .Some((s.next_doc, r.page)); s.open([r.does.clone()]); if s.here() is .Some((_, d)) { s.goes = .None; if s.docs[d].path == r.does { s.go_page(r.page); s.search_for(w, false) } } }
+        _ => s.uncover()
+    }
+}
+fn Session.pick_file(mut s: Session, path: str) needs { std.sys.Fs } {
+    let what = s.purpose
+    if s.mode is .Menu { s.uncover() }
+    if what is .Merge { s.merge(path) } else { if !s.outside.contains(path) { s.outside.push(path.clone()) }; s.open([path.clone()]) }
+}
+
+// ---------------------------------------------------------------- the first page
+
+fn Session.home_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if s.line.text.is_empty() {
+        match k.ch {
+            ':' => { s.menu(.Actions); return }
+            '?' => { s.help(); return }
+            '-' => { let dir = if s.shelf.dir.is_empty() { "${s.tilde}/Documents" } else { s.shelf.dir.clone() }; s.go_shelf(dir); return }
+            ESC => { if s.docs.len() > 0 { s.mode = .Read; s.rev += 1 }; return }
+            _ => ()
+        }
+    } else if k.ch == ESC { s.line = Line {}; s.row = 0; s.list(); return }
+    let n = s.rows.len()
+    if k.ctrl && (k.ch == 'n' || k.ch == 'j') || k.ch == DOWN || k.ch == TAB { s.row = step(s.row, 1, n); s.rev += 1; return }
+    if k.ctrl && (k.ch == 'p' || k.ch == 'k') || k.ch == UP || k.ch == BACK_TAB { s.row = step(s.row, 0 - 1, n); s.rev += 1; return }
+    if k.ch == ENTER { s.choose_row(); return }
+    if s.line.key(k) { s.row = 0; s.list_path(); s.list() }
+}
+
+pub const WELCOME: u64 = 3
+fn Session.welcome_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    match k.ch {
+        ESC => s.welcome_done()
+        ENTER | 32 => { s.step_at += 1; if s.step_at >= WELCOME { s.welcome_done() } }
+        RUBOUT => s.step_at -= std.num.min(s.step_at, 1)
+        'l' | RIGHT | TAB => if s.step_at == 1 { s.set.theme = round_by(s.set.theme, 1, FIRST_THEMES) }
+        'h' | LEFT | BACK_TAB => if s.step_at == 1 { s.set.theme = round_by(s.set.theme, 0 - 1, FIRST_THEMES) }
+        'j' | DOWN => if s.step_at == 1 { s.set.theme = std.num.min(s.set.theme + s.cols, FIRST_THEMES - 1) }
+        'k' | UP => if s.step_at == 1 { s.set.theme -= if s.set.theme >= s.cols { s.cols } else { 0 } }
+        _ => ()
+    }
+    s.rev += 1
+}
+fn Session.welcome_done(mut s: Session) needs { std.sys.Fs } { s.write_state(); if s.docs.len() > 0 { s.mode = .Read } else { s.go_home() } }
+
+// ---------------------------------------------------------------- the library
+
+fn Session.shelf_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let n = s.shelf.shown.len()
+    let c = if s.set.compact { 1 } else { s.shelf.cols }
+    if !s.wait.is_empty() { let w = std.mem.take(mut s.wait); s.rev += 1; if w == "g" { match k.ch { 'g' => s.shelf.at = 0, 'h' => s.go_home(), 'r' => s.run("reveal"), '/' => s.begin_grep(), 'f' => s.menu(.Files), _ => () } }; return }
+    if k.ctrl { match k.ch { 'd' => s.shelf.at = step(s.shelf.at, (c * 2).to_i64(), n), 'u' => s.shelf.at = step(s.shelf.at, 0 - (c * 2).to_i64(), n), _ => () }; s.rev += 1; return }
+    match k.ch {
+        'l' | RIGHT => s.shelf.at = step(s.shelf.at, if s.set.compact { 0 } else { 1 }, n)
+        'h' | LEFT => s.shelf.at = step(s.shelf.at, if s.set.compact { 0 } else { 0 - 1 }, n)
+        'j' | DOWN => if s.shelf.at + c < n { s.shelf.at += c } else if n > 0 { if s.shelf.at / c < (n - 1) / c { s.shelf.at = n - 1 } }
+        'k' | UP => if s.shelf.at >= c { s.shelf.at -= c }
+        'g' => s.wait = "g"
+        'G' => s.shelf.at = std.num.max(n, 1) - 1
+        ENTER => { let all = s.shelf.chosen(); if all.len() > 0 { s.open(all) } }
+        'x' | 32 => if s.shelf.at < n { let i = s.shelf.shown[s.shelf.at]; s.shelf.all[i].picked = !s.shelf.all[i].picked; s.shelf.at = step(s.shelf.at, 1, n) }
+        'a' => { let on = false; for q in s.shelf.all { if !q.picked { on = true } }; for q in mut s.shelf.all { q.picked = on } }
+        'O' => s.menu(.Orders)
+        '/' => { s.cover(.Search); s.line = Line.of(s.shelf.sift.clone()) }
+        'c' => s.set.compact = !s.set.compact
+        'r' => if s.shelf.here() is .Some(p) { s.cover(.Rename); s.line = Line.of(bare(p.name)) }
+        'd' | DELETE => { let all = s.shelf.chosen(); if all.len() > 0 { s.doubt = .Trash(all); s.cover(.Sure) } }
+        'y' => { let all = s.shelf.chosen(); s.asks.push(.Copy(joined(all, "\n"))); s.say("Copied where it is") }
+        '-' => { let up = folder_of(s.shelf.dir); s.go_shelf(up) }
+        '+' | '=' => s.set.tiles = std.num.max(s.set.tiles, 3) - 1
+        '_' => s.set.tiles = std.num.min(s.set.tiles + 1, 9)
+        'o' => s.menu(.Files)
+        ':' => s.menu(.Actions)
+        '?' => s.help()
+        ESC | 'q' => { let any = false; for q in mut s.shelf.all { if q.picked { any = true; q.picked = false } }; if any { () } else if !s.shelf.sift.is_empty() { s.shelf.sift = ""; s.shelf.arrange() } else if s.docs.len() > 0 { s.mode = .Read } else { s.go_home() } }
+        _ => ()
+    }
+    s.rev += 1
+}
+
+fn Session.rename_now(mut s: Session) needs { std.sys.Fs } {
+    let t = s.line.text.trim().replace("/", "-")
+    let what = if s.under is .Shelf { if s.shelf.here() is .Some(p) { p.path.clone() } else { "" } } else if s.di() is .Some(d) { s.docs[d].path.clone() } else { "" }
+    s.uncover()
+    if t.is_empty() || what.is_empty() { return }
+    let to = std.path.join(folder_of(what), if is_pdf(t) { t } else { "$t.pdf" })
+    if to == what { return }
+    if std.sys.Fs.exists(to) ?? false { s.warn("There is a file of that name already"); return }
+    if (try std.sys.Fs.rename(what, to)).ok() is .None { s.warn("It couldn’t be renamed"); return }
+    for d in mut s.docs { if d.path == what { d.path = to.clone(); d.name = name_of(to); for f in mut d.files { if f.path == what { f.path = to.clone() } } } }
+    for p in mut s.recent { if p.path == what { p.path = to.clone() } }
+    for k in mut s.known { if k.path == what { k.path = to.clone(); k.name = name_of(to) } }
+    s.look_again()
+    for i in 0..s.shelf.shown.len() { if s.shelf.all[s.shelf.shown[i]].path == to { s.shelf.at = i } }
+    s.say("Now ${name_of(to)}")
+}
+
+// ---------------------------------------------------------------- yes or no
+
+pub fn Session.answer(mut s: Session, yes: bool) needs { std.sys.Fs } {
+    let q = s.doubt.clone()
+    s.uncover()
+    if !yes { return }
+    match q {
+        .Trash(all) => s.asks.push(.Trash(all.clone()))
+        .Close(id) => { if s.doc_no(id) is .Some(d) { s.docs[d].dirty = false }; s.drop_doc(id) }
+        .Quit => s.leave(true)
+        .Pages(_) => ()
+        .Restore(from, to) => {
+            let b = (try std.sys.Fs.read(from)).ok()
+            let ok = if b is .Some(w) { (try std.sys.Fs.write_atomic(to, w)).ok() is .Some(_) } else { false }
+            if ok { if s.di() is .Some(d) { s.reload(d) }; s.say("It is as it was in the beginning") } else { s.warn("The original couldn’t be put back") }
+        }
+    }
+}
+/// What was marked is saved first, and then it closes.
+pub fn Session.answer_save(mut s: Session) needs { std.sys.Fs } {
+    let all = s.doubt is .Quit
+    if !(s.doubt is .Quit | .Close(_)) { return }
+    s.uncover()
+    s.leaving = true
+    s.leaving_all = all
+    s.save("", leaf.Press {})
+}
+pub fn Session.binned(mut s: Session, gone: Vec<str>, asked: u64) needs { std.sys.Fs } {
+    let next: Vec<Paper> = []
+    for k in s.known { if !gone.contains(k.path) { next.push(k.clone()) } }
+    s.known = move next
+    s.look_again()
+    if gone.len() < asked { s.warn("Not everything could be moved to the bin") } else { s.say(if gone.len() == 1 { "In the bin" } else { "${gone.len()} files in the bin" }) }
+}
+
+// ---------------------------------------------------------------- searching
+
+pub fn Session.begin_search(mut s: Session, back: bool) { if s.here() is .Some((v, _)) { s.find_from = s.views[v].stop(); s.find_back = back; s.cover(.Search); s.line = Line {}; s.rev += 1 } }
+
+fn Session.search_key(mut s: Session, k: Key) {
+    let shelf = s.under is .Shelf
+    match k.ch {
+        ESC => { s.uncover(); if shelf { s.shelf.sift = ""; s.shelf.arrange() } else { s.find = ""; s.hits = []; s.find_doc = 0; if s.here() is .Some((v, _)) { let q = s.find_from; s.views[v].aim(q) } } }
+        ENTER => { let t = s.line.text.clone(); let had = s.find.clone(); s.uncover(); if !shelf && t.is_empty() && !had.is_empty() { s.next_hit(1) } }
+        DOWN => if !shelf { s.next_hit(1) }
+        UP => if !shelf { s.next_hit(0 - 1) }
+        _ => {
+            if k.ch == RUBOUT && s.line.text.is_empty() { s.uncover(); return }
+            if k.ctrl && (k.ch == 'n' || k.ch == 'p') { s.next_hit(if k.ch == 'n' { 1 } else { 0 - 1 }); return }
+            if !s.line.key(k) { return }
+            let t = s.line.text.clone()
+            if shelf { s.shelf.sift = t; s.shelf.arrange() } else { s.search_for(t, true) }
+        }
+    }
+    s.rev += 1
+}
+
+/// Looks for words from where one is on. What is typed is looked for from where one began to type.
+pub fn Session.search_for(mut s: Session, t: str, typing: bool) {
+    let .Some((v, d)) = s.here() else { return }
+    s.find = t.clone()
+    s.find_doc = s.docs[d].id
+    s.hits = []
+    s.hit = 0
+    s.find_to = 0
+    s.find_go = !t.is_empty()
+    if !typing { s.find_from = s.views[v].stop(); s.views[v].mark_way() }
+    s.look_on()
+    s.rev += 1
+}
+
+/// Goes through the pages that have been read since.
+fn Session.look_on(mut s: Session) {
+    let .Some(d) = s.doc_no(s.find_doc) else { return }
+    if s.find.is_empty() { return }
+    let want = units_of(s.find)
+    let n = s.docs[d].len()
+    // Pages in the order they are in now, as far as their letters are known.
+    while s.find_to < n && s.hits.len() < 20000 {
+        let p = s.find_to
+        let sh = s.docs[d].sheets[p].file
+        let q = s.docs[d].sheets[p].page
+        if sh == 0 && q < s.docs[d].words.len() {
+            if s.docs[d].words[q] is .Some(u) { for (a, b) in find_in(u, want) { s.hits.push(Hit { page: p, a, b }) } } else { break }
+        }
+        s.find_to += 1
+    }
+    if !s.find_go || s.hits.len() == 0 { return }
+    let from = s.find_from.page
+    let to: Option<u64> = .None
+    for i in 0..s.hits.len() { if s.hits[i].page >= from { to = .Some(i); break } }
+    // None yet after this page: the rest may still be on its way.
+    if to is .None { if s.find_to < n { return }; to = .Some(0) }
+    s.find_go = false
+    s.hit = to ?? 0
+    s.see_hit()
+}
+pub fn Session.finding(s: Session) -> bool { if s.doc_no(s.find_doc) is .Some(d) { !s.find.is_empty() && s.find_to < s.docs[d].len() } else { false } }
+
+pub fn Session.see_hit(mut s: Session) {
+    let .Some((v, d)) = s.here() else { return }
+    if s.hit >= s.hits.len() || s.find_doc != s.docs[d].id { return }
+    let h = s.hits[s.hit]
+    if s.docs[d].leaf_at(h.page) is .Some(n) {
+        let all = s.docs[d].leaves[n].text.strips(h.a, h.b)
+        if all.len() > 0 { s.bring(h.page, all[0]); s.hit_waits = false; return }
+        s.hit_waits = false
+        return
+    }
+    // Where it is on the page isn't known yet: about there, and then exactly.
+    let q = s.docs[d].sheets[h.page].page
+    let len = if s.docs[d].words[q] is .Some(u) { std.num.max(u.len(), 1) } else { 1 }
+    let seen = false
+    for (p, _) in s.views[v].seen(0.0) { if p == h.page { seen = true } }
+    if !seen { s.views[v].aim(Stop { page: h.page, down: std.f64.max(h.a.to_f64() / len.to_f64() - 0.2, 0.0) }) }
+    s.hit_waits = true
+    s.need_text(d, h.page)
+    s.fit()
+}
+
+pub fn Session.next_hit(mut s: Session, by: i64) {
+    let .Some((v, d)) = s.here() else { return }
+    if s.find.is_empty() { s.say("Nothing is being looked for. / begins"); return }
+    if s.find_doc != s.docs[d].id { let t = s.find.clone(); s.search_for(t, false); return }
+    if s.hits.len() == 0 { if s.finding() { return }; let t = s.find.clone(); s.find_to = 0; s.look_on(); if s.hits.len() == 0 { s.say("“$t” isn’t in here") }; return }
+    s.views[v].mark_way()
+    s.hit = round_by(s.hit, by * s.times().to_i64(), s.hits.len())
+    s.see_hit()
+    s.rev += 1
+}
+
+/// Looks through every PDF of a folder.
+pub fn Session.begin_grep(mut s: Session) { s.menu(.Words); s.line = Line.of(s.grep.clone()) }
+pub fn Session.grep_dir(s: Session) -> str { if s.base() is .Shelf { s.shelf.dir.clone() } else if s.di() is .Some(d) { folder_of(s.docs[d].path) } else { "${s.tilde}/Documents" } }
+fn Session.grep_now(mut s: Session) needs { std.sys.Fs } {
+    let t = s.line.text.trim().clone()
+    if t.len() < 2 { return }
+    s.grep = t
+    s.grep_turn += 1
+    s.grep_rows = []
+    s.rows = []
+    s.row = 0
+    s.grep_todo = []
+    for p in find_papers([s.grep_dir()]) { if s.grep_todo.len() < 2000 { s.grep_todo.push(p.path.clone()) } }
+    s.grep_left = s.grep_todo.len()
+    if s.grep_left == 0 { s.say("There are no PDFs in ${s.short(s.grep_dir())}") }
+    s.rev += 1
+}
+
+// ---------------------------------------------------------------- how it is shown
+
+pub fn Session.next_doc_by(mut s: Session, by: i64) { let .Some(d) = s.di() else { return }; if s.docs.len() < 2 { s.say("Only this file is open"); return }; let n = round_by(d, by, s.docs.len()); s.show(s.docs[n].id); s.say(s.docs[n].name) }
+
+pub fn Session.cycle(mut s: Session) {
+    let .Some((v, _)) = s.here() else { return }
+    let at = s.views[v].stop()
+    let (f, t): (Flow, str) = match s.views[v].flow { .Long => (.Twin, "Two pages side by side"), .Twin => (.One, "One page at a time"), .One => (.Long, "One page under the other") }
+    s.set_flow(f, at)
+    s.say(t)
+}
+fn Session.set_flow(mut s: Session, f: Flow, at: Stop) {
+    let .Some((v, _)) = s.here() else { return }
+    s.views[v].flow = f
+    s.views[v].at = at.page
+    if f is .One { s.views[v].fit = .Page } else if s.views[v].fit is .Page { s.views[v].fit = .Auto }
+    s.fit()
+    s.views[v].put(at)
+    s.fit()
+}
+pub fn Session.turn_view(mut s: Session, by: u64) { if s.di() is .Some(d) { s.docs[d].turn = (s.docs[d].turn + by) % 4; s.docs[d].rev += 1; s.fit(); s.rev += 1 } }
+
+// ---------------------------------------------------------------- commands
+
+const NAMES: [str; 75] = ["welcome", "open", "o", "e", "edit", "home", "library", "folder", "w", "wq", "x", "q", "qa", "saveas", "export", "merge", "notes", "marks", "theme", "colorscheme", "glass", "calm", "present", "print", "info", "reveal", "rename", "tint", "trim", "long", "twin", "one", "fit", "zoom", "rotate", "turn", "contents", "pages", "find", "search", "grep", "ocr", "scroll", "split", "vsplit", "only", "close", "map", "unmap", "set", "undo", "redo", "tool", "sign", "copy", "path", "delete", "help", "settings", "files", "docs", "reload", "restore", "command", "quit", "capture", "select", "hints", "dictionary", "sort", "full", "first", "last", "bn", "bp"]
+fn is_command(w: str) -> bool { for n in NAMES { if n == w { return true } }; false }
+
+/// Does what a line says.
+pub fn Session.run(mut s: Session, l: str) needs { std.sys.Fs } {
+    let t = l.trim().clone()
+    if t.is_empty() { return }
+    s.rev += 1
+    if t.starts_with("keys ") { s.play(keys_of(t[5..])); return }
+    // A page by its number.
+    if t.byte(0) >= '0' && t.byte(0) <= '9' {
+        let whole = (try std.num.parse_u64(t)).ok()
+        if whole is .Some(n) { if n > 0 { s.go_page(n - 1) }; return }
+        if t.ends_with("%") { if s.here() is .Some((_, d)) { let n = std.num.parse_u64(t[..t.len() - 1].clone()) ?? 0; s.go_page(std.num.min(std.num.min(n, 100) * s.docs[d].len() / 100, s.docs[d].len() - 1)) }; return }
+        // 3-7 d: something is done with these pages.
+        let k = t.split(" ")
+        if k.len() == 2 { if s.here() is .Some((_, d)) { let some = read_range(k[0], s.docs[d].len()); if some.len() > 0 { s.chosen = some; match k[1] { "d" => s.cut_pages(true), "y" => s.cut_pages(false), "r" => s.turn_pages(1), "x" | "export" => { s.mode = .Grid; s.begin_export() }, _ => () }; if !(s.mode is .Export) { s.chosen = [] }; return } } }
+    }
+    let w = t.split(" ")[0].clone()
+    let rest = t[w.len()..].clone().trim().clone()
+    let none = rest.is_empty()
+    let reading = s.here() is .Some(_)
+    match w {
+        "open" | "o" | "e" | "edit" | "files" => if none { s.menu(.Files) } else { s.open([rest]) }
+        "pick" => s.asks.push(.Pick(.Read))
+        "home" => s.go_home()
+        "library" | "folder" => { let d = if none { s.out_dir() } else { s.full(rest) }; s.go_shelf(d) }
+        "w" => {
+            if none { s.save("", leaf.Press {}) }
+            else if rest.starts_with("<") { if read_size(rest[1..].clone()) is .Some(n) { s.save("", leaf.Press { limit: n }) } else { s.warn("Say it like :w <5M") } }
+            else if rest.starts_with("!") { s.save("", leaf.Press { press: 2 }) }
+            else { s.save(rest, leaf.Press {}) }
+        }
+        "saveas" => if none { s.begin_export() } else { s.save(rest, leaf.Press {}) }
+        "wq" | "x" => { if s.di() is .Some(d) { if s.docs[d].dirty { s.leaving = true; s.leaving_all = false; s.save("", leaf.Press {}) } else { s.close(true) } } else { s.leave(false) } }
+        "q" | "close" => if s.di() is .Some(_) { s.close(false) } else { s.leave(false) }
+        "q!" => if s.di() is .Some(_) { s.close(true) } else { s.leave(true) }
+        "qa" | "quit" => s.leave(false)
+        "qa!" => s.leave(true)
+        "export" => s.begin_export()
+        "merge" => if none { s.menu(.Files); s.purpose = .Merge } else { s.merge(rest) }
+        "notes" => {
+            if !reading { return }
+            let m = s.as_markdown()
+            if s.notes.len() == 0 { s.say("Nothing is marked in this file"); return }
+            let to = if none { free_name(s.out_dir(), "${bare(s.docs[s.di() ?? 0].name)} notes", "md") } else { s.full(rest) }
+            if (try std.sys.Fs.write_atomic(to, m)).ok() is .Some(_) { s.say("Made ${name_of(to)}, ${s.notes.len()} notes") } else { s.warn("It may not be written there") }
+        }
+        "marks" => s.toggle_side(.Notes)
+        "contents" => s.toggle_side(.Chapters)
+        "theme" | "colorscheme" => if none { s.menu(.Themes) } else if theme_at(rest) is .Some(i) { s.set.theme = i; s.say(THEMES[i].name) } else { s.warn("There is no theme “$rest”") }
+        "glass" => { s.set.glass = !s.set.glass; s.say(if s.set.glass { "Glass" } else { "No glass" }) }
+        "calm" => { s.calm = !s.calm; if s.calm { s.say("Calm. ⌘. brings everything back") } }
+        "present" => s.begin_present()
+        "full" => s.asks.push(.Full)
+        "print" => if s.di() is .Some(d) { if s.docs[d].dirty { s.say("It is printed as it was saved last") }; s.asks.push(.Print(s.docs[d].path.clone(), s.docs[d].pass.clone())) }
+        "info" => if reading { s.info = !s.info }
+        "reveal" => { let p = if s.base() is .Shelf { if s.shelf.here() is .Some(q) { q.path.clone() } else { s.shelf.dir.clone() } } else if s.di() is .Some(d) { s.docs[d].path.clone() } else { "" }; if !p.is_empty() { s.asks.push(.Reveal(p)) } }
+        "rename" => if s.di() is .Some(d) { let n = bare(s.docs[d].name); s.cover(.Rename); s.line = Line.of(if none { n } else { rest }); if !none { s.rename_now() } }
+        "tint" => { s.set.tint = !s.set.tint; s.say(if s.set.tint { "Pages in the colours of the theme" } else { "Pages as they were made" }) }
+        "trim" => if s.here() is .Some((v, d)) { s.views[v].trim = !s.views[v].trim; if s.views[v].trim { s.ask_trim(d); s.say("Without its margins") } else { s.say("With its margins") }; s.fit() }
+        "long" | "twin" | "one" => if s.here() is .Some((v, _)) { let at = s.views[v].stop(); s.set_flow(flow_of(w), at) }
+        "fit" => if s.here() is .Some((v, _)) { s.views[v].fit = fit_of(rest); s.fit() }
+        "zoom" => if s.here() is .Some((v, d)) { let n = std.num.parse_f64(rest.replace("%", "")) ?? 100.0; let by = n / 100.0 / s.views[v].zoom; let (a, b) = (s.views[v].w * 0.5, s.views[v].h * 0.4); s.views[v].zoom_by(s.docs[d], by, a, b) }
+        "rotate" => s.turn_view(if rest == "left" { 3 } else { 1 })
+        "turn" => s.turn_pages(if rest == "back" { 3 } else { 1 })
+        "pages" => s.begin_grid()
+        "find" | "search" => if none { if s.base() is .Shelf { s.shelf_key(key('/')) } else { s.begin_search(false) } } else { s.search_for(rest, false) }
+        "grep" => { s.begin_grep(); if !none { s.line = Line.of(rest); s.grep_now() } }
+        "ocr" => if reading { s.begin_read(rest == "all") }
+        "scroll" => { s.auto = if none { 42.0 } else { clampf(std.num.parse_f64(rest) ?? 42.0, 0.0, 900.0) } }
+        "split" => s.split(true)
+        "vsplit" => s.split(false)
+        "only" => while s.splits_open() { let keep = s.focus; for q in s.placed.clone() { if q.pane != keep { s.focus = q.pane; s.close_pane(); s.focus = keep; break } }; s.fit() }
+        "map" => { let k = rest.split(" ")[0].clone(); let to = rest[k.len()..].clone().trim().clone(); if to.is_empty() { s.warn("Say it like :map J <c-d>"); return }; let next: Vec<(str, str)> = []; for (a, b) in s.maps { if a != k { next.push((a.clone(), b.clone())) } }; next.push((k, if to.starts_with(":") { "$to<enter>" } else { to })); s.maps = move next }
+        "unmap" => { let next: Vec<(str, str)> = []; for (a, b) in s.maps { if a != rest { next.push((a.clone(), b.clone())) } }; s.maps = move next }
+        "set" => if !s.set_one(rest) { s.warn("There is nothing called “$rest” to set") } else { s.fit() }
+        "undo" => s.undo()
+        "redo" => s.redo()
+        "tool" => match rest { "pen" => s.pick_tool(.Pen), "arrow" => s.pick_tool(.Arrow), "frame" => s.pick_tool(.Frame), "text" => s.pick_tool(.Text), "redact" => s.pick_tool(.Hide), _ => s.begin_edit() }
+        "sign" => s.pick_tool(.Sign)
+        "capture" => s.begin_snip()
+        "select" => s.begin_select(false)
+        "hints" => s.begin_hints()
+        "dictionary" => if none { s.look_up() } else { s.ask_meaning(rest) }
+        "copy" => { if s.mode is .Select { s.select_key(key('y')) } else if s.mode is .Snip { s.take_part(true) } else if reading { s.two_keys("y", key('y')) } }
+        "path" => if s.di() is .Some(_) { s.two_keys("y", key('p')) }
+        "delete" => if reading { s.cut_pages(true) }
+        "help" => s.help()
+        "welcome" => { s.uncover(); s.step_at = 0; s.mode = .Welcome }
+        "settings" => { s.cover(.Settings); s.row = 0 }
+        "docs" => s.menu(.Docs)
+        "bn" => s.next_doc_by(1)
+        "bp" => s.next_doc_by(0 - 1)
+        "first" => s.go_page(0)
+        "last" => if s.here() is .Some((_, d)) { s.go_page(s.docs[d].len() - 1) }
+        "sort" => if none { s.menu(.Orders) } else { s.shelf.order = rest; s.shelf.arrange() }
+        "reload" => if s.di() is .Some(d) { s.reload(d); s.say("Read again") }
+        "restore" => s.ask_restore()
+        "command" => s.asks.push(.Link(!s.linked))
+        _ => s.warn("There is no command “$w”")
+    }
+}
+
+/// Puts the file back the way it was before Tensei first wrote it.
+fn Session.ask_restore(mut s: Session) needs { std.sys.Fs } {
+    let .Some(d) = s.di() else { return }
+    let path = s.docs[d].path.clone()
+    let dir = "${s.store}/originals"
+    let best = ""
+    let least: u64 = 0xffff_ffff_ffff_ffff
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for f in all {
+        if !f.name.ends_with(".from") { continue }
+        if std.text.from_utf8_lossy(std.sys.Fs.read("$dir/${f.name}") ?? []) != path { continue }
+        let (_, when) = stamp_of("$dir/${f.name}")
+        if when < least { least = when; best = "$dir/${f.name[..f.name.len() - 5]}" }
+    }
+    if best.is_empty() { s.say("Tensei has never changed this file"); return }
+    s.doubt = .Restore(best, path)
+    s.cover(.Sure)
+}
+
+pub fn Session.help(mut s: Session) { s.cover(.Help); s.help_at = 0 }
+
+// ---------------------------------------------------------------- settings
+
+pub struct Setting { pub head: str = "", pub name: str, pub note: str = "" }
+pub const SETTINGS: [Setting; 12] = [
+    Setting { head: "Look", name: "Theme", note: "" }
+    Setting { name: "Glass", note: "What is behind the window shines through" }
+    Setting { name: "Pages in the theme’s colours", note: "gi" }
+    Setting { name: "Movement", note: "Things glide to their place" }
+    Setting { head: "Reading", name: "New files open", note: "" }
+    Setting { name: "Their size", note: "" }
+    Setting { name: "Go on where it was left" }
+    Setting { head: "Files", name: "Keep the original", note: "Before a file is first changed" }
+    Setting { name: "Library as a list" }
+    Setting { name: "Covers in a row" }
+    Setting { name: "Pages in a row", note: "In T" }
+    Setting { name: "The command tensei", note: "For the terminal" }
+]
+pub fn Session.setting(s: Session, i: u64) -> (Option<bool>, str) {
+    match i {
+        0 => (.None, THEMES[s.set.theme].name.clone())
+        1 => (.Some(s.set.glass), "")
+        2 => (.Some(s.set.tint), "")
+        3 => (.Some(s.set.moves), "")
+        4 => (.None, match s.set.flow { .Long => "One under the other", .Twin => "Side by side", .One => "One at a time" })
+        5 => (.None, match s.set.fit { .Width => "As wide as the window", .Page => "The whole page", _ => "As reads well" })
+        6 => (.Some(s.set.places), "")
+        7 => (.Some(s.set.keeps), "")
+        8 => (.Some(s.set.compact), "")
+        9 => (.None, "${s.set.tiles}")
+        10 => (.None, "${s.set.thumbs}")
+        _ => (.Some(s.linked), "")
+    }
+}
+pub fn Session.change_setting(mut s: Session, i: u64, by: i64) needs { std.sys.Fs } {
+    match i {
+        0 => s.set.theme = round_by(s.set.theme, by, THEMES.len())
+        1 => s.set.glass = !s.set.glass
+        2 => s.set.tint = !s.set.tint
+        3 => s.set.moves = !s.set.moves
+        4 => { let all: [Flow; 3] = [.Long, .Twin, .One]; for k in 0..3u64 { if all[k] == s.set.flow { s.set.flow = all[round_by(k, by, 3)]; break } } }
+        5 => { let all: [Fit; 3] = [.Auto, .Width, .Page]; for k in 0..3u64 { if all[k] == s.set.fit { s.set.fit = all[round_by(k, by, 3)]; break } } }
+        6 => s.set.places = !s.set.places
+        7 => s.set.keeps = !s.set.keeps
+        8 => s.set.compact = !s.set.compact
+        9 => s.set.tiles = std.num.clamp(s.set.tiles.to_i64() + by, 2, 9).to_u64()
+        10 => s.set.thumbs = std.num.clamp(s.set.thumbs.to_i64() + by, 2, 10).to_u64()
+        _ => s.asks.push(.Link(!s.linked))
+    }
+    s.row = i
+    s.write_state()
+    s.rev += 1
+}
+fn Session.settings_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let n = SETTINGS.len()
+    match k.ch {
+        ESC | 'q' => s.uncover()
+        'j' | DOWN | TAB => s.row = round_by(s.row, 1, n)
+        'k' | UP | BACK_TAB => s.row = round_by(s.row, 0 - 1, n)
+        'l' | RIGHT | ENTER | 32 => s.change_setting(s.row, 1)
+        'h' | LEFT => s.change_setting(s.row, 0 - 1)
+        _ => ()
+    }
+    s.rev += 1
+}

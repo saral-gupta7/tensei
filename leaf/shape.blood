@@ -1,0 +1,296 @@
+/// What pages and the marks on them are, in plain words. Places on a page are the PDF's own: points, from the foot of the
+/// page up, whichever way it is turned.
+namespace leaf
+
+@derive(Copy, Eq)
+pub struct P2 { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+pub fn p2(x: f64, y: f64) -> P2 { P2 { x, y } }
+pub fn P2.gap(a: P2, b: P2) -> f64 { std.f64.hypot(b.x - a.x, b.y - a.y) }
+
+@derive(Copy, Eq)
+pub struct Area { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+pub fn area(x: f64, y: f64, w: f64, h: f64) -> Area { Area { x, y, w, h } }
+pub fn area_of(a: P2, b: P2) -> Area { Area { x: std.f64.min(a.x, b.x), y: std.f64.min(a.y, b.y), w: (b.x - a.x).abs(), h: (b.y - a.y).abs() } }
+pub fn Area.holds(a: Area, p: P2) -> bool { p.x >= a.x && p.y >= a.y && p.x < a.x + a.w && p.y < a.y + a.h }
+pub fn Area.grow(a: Area, by: f64) -> Area { Area { x: a.x - by, y: a.y - by, w: a.w + by * 2.0, h: a.h + by * 2.0 } }
+pub fn Area.join(a: Area, b: Area) -> Area {
+    if a.w <= 0.0 && a.h <= 0.0 { return b }
+    if b.w <= 0.0 && b.h <= 0.0 { return a }
+    let x = std.f64.min(a.x, b.x)
+    let y = std.f64.min(a.y, b.y)
+    Area { x, y, w: std.f64.max(a.x + a.w, b.x + b.w) - x, h: std.f64.max(a.y + a.h, b.y + b.h) - y }
+}
+pub fn Area.meet(a: Area, b: Area) -> Area {
+    let x = std.f64.max(a.x, b.x)
+    let y = std.f64.max(a.y, b.y)
+    Area { x, y, w: std.f64.max(std.f64.min(a.x + a.w, b.x + b.w) - x, 0.0), h: std.f64.max(std.f64.min(a.y + a.h, b.y + b.h) - y, 0.0) }
+}
+pub fn Area.mid(a: Area) -> P2 { P2 { x: a.x + a.w * 0.5, y: a.y + a.h * 0.5 } }
+
+/// What of a page is shown, and which way up: `turn` counts quarter turns to the right.
+@derive(Copy, Eq)
+pub struct Geo { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 612.0, pub h: f64 = 792.0, pub turn: u64 = 0 }
+
+/// How wide and tall it looks.
+pub fn Geo.size(g: Geo) -> (f64, f64) { if g.turn % 2 == 1 { (g.h, g.w) } else { (g.w, g.h) } }
+
+/// A place on the page as it is seen, from its top left.
+pub fn Geo.seen(g: Geo, p: P2) -> P2 {
+    let x = p.x - g.x
+    let y = p.y - g.y
+    match g.turn % 4 {
+        0 => p2(x, g.h - y)
+        1 => p2(y, x)
+        2 => p2(g.w - x, y)
+        _ => p2(g.h - y, g.w - x)
+    }
+}
+/// The other way round.
+pub fn Geo.real(g: Geo, p: P2) -> P2 {
+    match g.turn % 4 {
+        0 => p2(g.x + p.x, g.y + g.h - p.y)
+        1 => p2(g.x + p.y, g.y + p.x)
+        2 => p2(g.x + g.w - p.x, g.y + p.y)
+        _ => p2(g.x + g.w - p.y, g.y + g.h - p.x)
+    }
+}
+pub fn Geo.seen_area(g: Geo, a: Area) -> Area { area_of(g.seen(p2(a.x, a.y)), g.seen(p2(a.x + a.w, a.y + a.h))) }
+pub fn Geo.real_area(g: Geo, a: Area) -> Area { area_of(g.real(p2(a.x, a.y)), g.real(p2(a.x + a.w, a.y + a.h))) }
+
+/// Kinds of marks. `Glow` is a highlight and `Hide` covers for good; `Smear` only goes on pictures.
+@derive(Copy, Eq)
+pub enum Sort { Glow, Under, Strike, Pen, Arrow, Frame, Text, Sign, Hide, Smear }
+
+/// One mark. What it is made of depends on its kind: `areas` for those that lie on words and for frames, `lines` for what
+/// is drawn by hand, and `text` for what is written. A highlight with `text` is a comment.
+pub struct Mark {
+    pub sort: Sort
+    pub areas: Vec<Area> = []
+    pub lines: Vec<Vec<P2>> = []
+    pub text: str = ""
+    pub tint: u32 = 0
+    /// How thick a line is, or how large letters are.
+    pub size: f64 = 1.5
+    /// Quarter turns of the page when words were put on it.
+    pub turn: u64 = 0
+    /// The picture of a signature.
+    pub file: str = ""
+    /// The words it lies on, for lists.
+    pub quote: str = ""
+}
+
+/// All that a mark goes over.
+pub fn Mark.bounds(m: Mark) -> Area {
+    let out = Area {}
+    let first = true
+    for a in m.areas { out = if first { a } else { out.join(a) }; first = false }
+    for l in m.lines { for p in l { let q = area(p.x, p.y, 0.001, 0.001); out = if first { q } else { out.join(q) }; first = false } }
+    if m.lines.len() > 0 { out.grow(m.size) } else { out }
+}
+
+pub fn Mark.moved(m: Mark, dx: f64, dy: f64) -> Mark {
+    let out = m.clone()
+    for a in mut out.areas { a.x += dx; a.y += dy }
+    for l in mut out.lines { for p in mut l { p.x += dx; p.y += dy } }
+    out
+}
+
+/// Made larger or smaller about the lower left corner of all of it.
+pub fn Mark.scaled(m: Mark, k: f64) -> Mark {
+    let out = m.clone()
+    let b = m.bounds()
+    for a in mut out.areas { a.x = b.x + (a.x - b.x) * k; a.y = b.y + (a.y - b.y) * k; a.w *= k; a.h *= k }
+    for l in mut out.lines { for p in mut l { p.x = b.x + (p.x - b.x) * k; p.y = b.y + (p.y - b.y) * k } }
+    if m.sort is .Text | .Sign { out.size = m.size * k }
+    out
+}
+
+/// An arrow: a thin shaft, and two short strokes that curve away from its point. No heavy head.
+pub fn arrow(from: P2, to: P2, size: f64) -> Vec<Vec<P2>> {
+    let far = from.gap(to)
+    if far < 0.5 { return [[from, to]] }
+    let ux = (to.x - from.x) / far
+    let uy = (to.y - from.y) / far
+    let long = std.f64.min(6.0 + size * 3.2, far * 0.34)
+    let out: Vec<Vec<P2>> = [[from, to]]
+    for side in [1.0f64, -1.0f64] {
+        let barb: Vec<P2> = []
+        for i in 0..=8u64 {
+            let t = i.to_f64() / 8.0
+            // Straight back along the shaft at first, then a little outward.
+            let back = long * t
+            let off = long * (0.30 * t + 0.13 * t * t) * side
+            barb.push(p2(to.x - ux * back - uy * off, to.y - uy * back + ux * off))
+        }
+        out.push(barb)
+    }
+    out
+}
+
+/// A line drawn by hand, with the shaking taken out.
+pub fn smooth(l: [P2]) -> Vec<P2> {
+    if l.len() < 3 { return l.to_vec() }
+    let few: Vec<P2> = [l[0]]
+    for i in 1..l.len() { if few[few.len() - 1].gap(l[i]) >= 1.2 || i + 1 == l.len() { few.push(l[i]) } }
+    if few.len() < 3 { return few }
+    let out: Vec<P2> = [few[0]]
+    for i in 0..few.len() - 1 {
+        let a = few[if i == 0 { 0 } else { i - 1 }]
+        let b = few[i]
+        let c = few[i + 1]
+        let d = few[std.num.min(i + 2, few.len() - 1)]
+        for k in 1..=4u64 {
+            let t = k.to_f64() / 4.0
+            let t2 = t * t
+            let t3 = t2 * t
+            let x = 0.5 * (2.0 * b.x + (c.x - a.x) * t + (2.0 * a.x - 5.0 * b.x + 4.0 * c.x - d.x) * t2 + (3.0 * b.x - a.x - 3.0 * c.x + d.x) * t3)
+            let y = 0.5 * (2.0 * b.y + (c.y - a.y) * t + (2.0 * a.y - 5.0 * b.y + 4.0 * c.y - d.y) * t2 + (3.0 * b.y - a.y - 3.0 * c.y + d.y) * t3)
+            out.push(p2(x, y))
+        }
+    }
+    out
+}
+
+/// A file pages come from. `stamp` changes when the file does.
+pub struct File { pub path: str, pub pass: str = "", pub stamp: u64 = 0 }
+
+/// One page as it is to be: where it comes from, and what was done to it. Nothing here has been written yet.
+pub struct Sheet {
+    pub file: u64 = 0
+    pub page: u64 = 0
+    /// Quarter turns on top of the page's own.
+    pub turn: u64 = 0
+    pub marks: Vec<Mark> = []
+    /// Marks that are in the file already and are to go, by their number.
+    pub gone: Vec<u64> = []
+    /// What was put into fields of a form.
+    pub fills: Vec<Fill> = []
+    /// A scan whose words were read: they go under the picture, to be found and selected.
+    pub words: Vec<Said> = []
+}
+pub struct Fill { pub at: u64, pub text: str }
+
+/// Words that were read in a picture of a page, and where.
+pub struct Said { pub text: str, pub at: Area }
+
+pub fn Sheet.is_plain(s: Sheet) -> bool { s.turn % 4 == 0 && s.marks.len() == 0 && s.gone.len() == 0 && s.fills.len() == 0 && s.words.len() == 0 }
+
+/// A chapter: how deep it is, and where it begins. `y` is from the foot of the page; less than 0 is its top.
+pub struct Chapter { pub name: str, pub deep: u64, pub page: u64, pub y: f64 = -1.0 }
+
+/// What a file says about itself.
+pub struct Facts {
+    pub pages: Vec<Geo> = []
+    pub chapters: Vec<Chapter> = []
+    pub title: str = ""
+    pub author: str = ""
+    pub made: str = ""
+    pub locked: bool = false
+    pub bad: bool = false
+    pub secret: bool = false
+}
+
+/// Where a link goes: a place on the web, or in the file.
+pub struct Link { pub at: Area, pub url: str = "", pub page: u64 = 0, pub y: f64 = -1.0 }
+
+/// A mark that the file has already.
+pub struct Old { pub at: u64, pub sort: str, pub place: Area, pub text: str = "", pub tint: u32 = 0 }
+
+/// A field of a form. `kind`: 0 is written in, 1 is ticked, 2 is chosen from a list.
+pub struct Field { pub at: u64, pub place: Area, pub name: str = "", pub kind: u64 = 0, pub text: str = "", pub ways: Vec<str> = [] }
+
+/// All there is to read on a page. `units` are its letters, and `boxes` where each of them is.
+pub struct Text {
+    pub units: Vec<u16> = []
+    pub boxes: Vec<Area> = []
+    pub links: Vec<Link> = []
+    pub olds: Vec<Old> = []
+    pub fields: Vec<Field> = []
+}
+
+/// Letters `a` to `b` as text.
+pub fn Text.said(t: Text, a: u64, b: u64) -> str {
+    let out: Vec<u8> = []
+    let i = a
+    let end = std.num.min(b, t.units.len())
+    while i < end {
+        let c = t.units[i].to_u32()
+        i += 1
+        if c >= 0xd800 && c < 0xdc00 && i < end { let d = t.units[i].to_u32(); if d >= 0xdc00 && d < 0xe000 { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); i += 1 } }
+        push_letter(mut out, c)
+    }
+    std.text.from_utf8_lossy(out)
+}
+fn push_letter(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 { out.push(c.to_u8()) }
+    else if c < 0x800 { out.push((0xc0 | (c >> 6)).to_u8()); out.push((0x80 | (c & 63)).to_u8()) }
+    else if c >= 0xd800 && c < 0xe000 { out.push('?') }
+    else if c < 0x10000 { out.push((0xe0 | (c >> 12)).to_u8()); out.push((0x80 | ((c >> 6) & 63)).to_u8()); out.push((0x80 | (c & 63)).to_u8()) }
+    else { out.push((0xf0 | (c >> 18)).to_u8()); out.push((0x80 | ((c >> 12) & 63)).to_u8()); out.push((0x80 | ((c >> 6) & 63)).to_u8()); out.push((0x80 | (c & 63)).to_u8()) }
+}
+
+/// The words that lie within some places.
+pub fn Text.under(t: Text, areas: [Area]) -> str {
+    let out = ""
+    let last: Option<u64> = .None
+    let from: Option<u64> = .None
+    for i in 0..t.boxes.len() {
+        let b = t.boxes[i]
+        let on = false
+        if b.w > 0.0 { let m = b.mid(); for a in areas { if a.holds(m) { on = true } } }
+        if on { if from is .None { from = .Some(i) }; last = .Some(i) }
+        else if b.w > 0.0 { if from is .Some(a) { if last is .Some(z) { out = if out.is_empty() { t.said(a, z + 1) } else { "$out ${t.said(a, z + 1)}" } }; from = .None } }
+    }
+    if from is .Some(a) { if last is .Some(z) { out = if out.is_empty() { t.said(a, z + 1) } else { "$out ${t.said(a, z + 1)}" } } }
+    out.replace("-\n", "").replace("\n", " ").trim()
+}
+
+/// The places of letters `a` to `b`, as few strips as there are lines.
+pub fn Text.strips(t: Text, a: u64, b: u64) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for i in a..std.num.min(b, t.boxes.len()) {
+        let q = t.boxes[i]
+        if q.w <= 0.0 || q.h <= 0.0 { continue }
+        let n = out.len()
+        if n > 0 {
+            let l = out[n - 1]
+            // The same line: about as high, and not far off to the side. Either way of writing, and up the page as well.
+            let flat = std.f64.min(l.y + l.h, q.y + q.h) - std.f64.max(l.y, q.y) > std.f64.min(l.h, q.h) * 0.45 && q.x < l.x + l.w + q.h * 2.5 && q.x + q.w > l.x - q.h * 2.5
+            if flat { out[n - 1] = l.join(q); continue }
+        }
+        out.push(q)
+    }
+    out
+}
+
+/// Whether letter `i` has another one beside it, and not only under it, the way the page is seen.
+pub fn Text.lies(t: Text, g: Geo, i: u64) -> bool {
+    let a = g.seen_area(t.boxes[i])
+    for k in i + 1..std.num.min(i + 5, t.boxes.len()) {
+        if t.boxes[k].w <= 0.0 { continue }
+        let b = g.seen_area(t.boxes[k])
+        return (b.x + b.w * 0.5 - a.x - a.w * 0.5).abs() > (b.y + b.h * 0.5 - a.y - a.h * 0.5).abs()
+    }
+    true
+}
+
+/// Lines that were read, and those of a second look that the first one missed, each after the line it follows.
+pub fn and_missed(first: [Said], second: [Said]) -> Vec<Said> {
+    let out: Vec<Said> = first.to_vec()
+    let next: u64 = 0
+    for q in second {
+        let had: Option<u64> = .None
+        for i in 0..out.len() { let m = out[i].at.meet(q.at); if m.w > 0.0 && m.h > 0.0 && m.w * m.h > q.at.w * q.at.h * 0.25 { had = .Some(i) } }
+        if had is .Some(i) { next = i + 1 } else { let _ = (try out.insert(next, q.clone())).ok(); next += 1 }
+    }
+    out
+}
+
+priv fn read_at(t: str, y: f64) -> Said { Said { text: t.clone(), at: area(10.0, y, 100.0, 10.0) } }
+test "a second look only adds what was missed" {
+    let all = and_missed([read_at("one", 90.0), read_at("three", 50.0)], [read_at("0ne", 91.0), read_at("two", 70.0), read_at("three", 50.0), read_at("four", 30.0)])
+    assert all.len() == 4
+    assert all[0].text == "one"
+    assert all[1].text == "two"
+    assert all[3].text == "four"
+}

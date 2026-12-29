@@ -1,0 +1,421 @@
+/// Every key, and what it does where.
+namespace tensei
+
+/// Keys as they are written down: <esc>, <c-d>, <space>, <lt>, and letters as themselves.
+pub fn keys_of(t: str) -> Vec<Key> {
+    let out: Vec<Key> = []
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) == '<' {
+            let j = i + 1
+            while j < t.len() && t.byte(j) != '>' { j += 1 }
+            if j < t.len() && j - i <= 11 {
+                let w = t[i + 1..j].lower()
+                let k: Option<Key> = match w {
+                    "esc" => .Some(key(ESC)), "enter" | "cr" | "return" => .Some(key(ENTER)), "tab" => .Some(key(TAB)), "s-tab" => .Some(key(BACK_TAB)), "space" => .Some(key(32)), "lt" => .Some(key('<')), "bs" => .Some(key(RUBOUT))
+                    "left" => .Some(key(LEFT)), "right" => .Some(key(RIGHT)), "up" => .Some(key(UP)), "down" => .Some(key(DOWN)), "pageup" => .Some(key(PAGE_UP)), "pagedown" => .Some(key(PAGE_DOWN)), "home" => .Some(key(HOME)), "end" => .Some(key(END)), "s-space" => .Some(Key { ch: 32, shift: true })
+                    _ => if w.len() == 3 && w.starts_with("c-") { .Some(Key { ch: w.byte(2).to_u32(), ctrl: true }) } else { .None }
+                }
+                if k is .Some(q) { out.push(q); i = j + 1; continue }
+            }
+        }
+        let c = std.text.scalar_at(t, i)
+        out.push(key(c))
+        i += std.num.max(std.text.scalar_len(t.byte(i)), 1)
+    }
+    out
+}
+fn word_of(k: Key) -> str {
+    if k.ctrl { return "<c-${std.text.from_scalar(k.ch)}>" }
+    match k.ch { ESC => "<esc>", ENTER => "<enter>", TAB => "<tab>", 32 => "<space>", '<' => "<lt>", _ => if k.ch < 0xe000 { std.text.from_scalar(k.ch) } else { "<${k.ch}>" } }
+}
+
+/// Whether what is typed goes into a line.
+pub fn Session.typing(s: Session) -> bool { s.mode is .Menu | .Search | .Rename | .Password | .Note | .Home || s.mode is .Export && s.naming || s.mode is .Studio && s.studio.writing || s.mode is .Hints }
+
+/// A key was pressed. The user's own keys and macros are dealt with here; then it goes to where it belongs.
+pub fn Session.press(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if s.taping is .Some(_) && s.deep == 0 { if s.tapes.len() > 0 { let n = s.tapes.len() - 1; s.tapes[n].1.push(k) } }
+    if s.maps.len() == 0 || s.typing() || s.deep > 0 { s.key(k); return }
+    let t = "${s.held}${word_of(k)}"
+    for (from, to) in s.maps.clone() { if from == t { s.held = ""; s.play(keys_of(to)); return } }
+    for (from, _) in s.maps { if from.starts_with(t) { s.held = t; return } }
+    let was = std.mem.take(mut s.held)
+    for q in keys_of(was) { s.key(q) }
+    s.key(k)
+}
+pub fn Session.play(mut s: Session, all: Vec<Key>) needs { std.sys.Fs } {
+    if s.deep > 8 { return }
+    s.deep += 1
+    for k in all { s.key(k) }
+    s.deep -= 1
+}
+
+fn Session.times(mut s: Session) -> u64 { let n = std.num.parse_u64(s.count) ?? 1; s.count = ""; std.num.clamp(n, 1, 100000) }
+
+fn Session.key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if !s.meaning.is_empty() { s.meaning = ""; s.rev += 1; if k.ch == ESC || k.ch == ENTER || k.ch == 'q' { return } }
+    match s.mode {
+        .Welcome => s.welcome_key(k)
+        .Home => s.home_key(k)
+        .Menu => s.menu_key(k)
+        .Search => s.search_key(k)
+        .Hints => s.hint_key(k)
+        .Help => { match k.ch { 'j' | DOWN => s.help_at += 1, 'k' | UP => s.help_at -= std.num.min(s.help_at, 1), 32 => s.help_at += 20, 'd' => s.help_at += 10, 'u' => s.help_at -= std.num.min(s.help_at, 10), 'g' => s.help_at = 0, _ => s.uncover() }; s.rev += 1 }
+        .Sure => match k.ch { ENTER => if s.doubt is .Close(_) | .Quit { s.answer_save() } else { s.answer(true) }, 'y' => s.answer(true), 'd' => if s.doubt is .Close(_) | .Quit { s.answer(true) }, ESC | 'n' | 'q' => s.answer(false), 's' => s.answer_save(), _ => () }
+        .Settings => s.settings_key(k)
+        .Export => s.export_key(k)
+        .Note => match k.ch { ESC => s.note_done(false), ENTER => if k.shift { s.line.put("\n"); s.rev += 1 } else { let f = s.note_for; s.note_done(true); let _ = f }, TAB | BACK_TAB => if s.note_for is .Field(_, _) { s.note_done(true); s.next_field(if k.ch == TAB { 1 } else { 0 - 1 }) }, _ => if s.line.key(k) { s.rev += 1 } }
+        .Password => match k.ch {
+            ESC => { s.mode = .Read; let _ = s.line; if s.di() is .Some(d) { let id = s.docs[d].id; s.docs[d].dirty = false; s.drop_doc(id) } }
+            ENTER => if s.di() is .Some(d) { s.docs[d].pass = s.line.text.clone(); s.docs[d].files[0].pass = s.line.text.clone(); s.queue.push(.Facts { doc: s.docs[d].id, nth: 0, file: s.docs[d].files[0].clone() }); s.line = Line {} }
+            _ => if s.line.key(k) { s.rev += 1 }
+        }
+        .Rename => match k.ch { ESC => s.uncover(), ENTER => s.rename_now(), _ => if s.line.key(k) { s.rev += 1 } }
+        .Sign => s.sign_key(k)
+        .Snip => s.snip_key(k)
+        .Studio => s.studio_key(k)
+        .Shelf => s.shelf_key(k)
+        .Grid => s.grid_key(k)
+        .Side => s.side_key(k)
+        .Select => s.select_key(k)
+        .Edit => s.edit_key(k)
+        .Read => s.read_key(k)
+    }
+}
+
+/// What counts in reading, choosing and marking alike. True when it was one of them.
+fn Session.shared_key(mut s: Session, k: Key) -> bool needs { std.sys.Fs } {
+    let .Some((v, d)) = s.here() else { return false }
+    let n = s.docs[d].len()
+    if k.ctrl {
+        match k.ch {
+            'd' => s.scroll(s.views[v].h * 0.5 * s.times().to_f64())
+            'u' => s.scroll(0.0 - s.views[v].h * 0.5 * s.times().to_f64())
+            'f' => s.scroll(s.views[v].h * 0.92 * s.times().to_f64())
+            'b' => s.scroll(0.0 - s.views[v].h * 0.92 * s.times().to_f64())
+            'e' => s.scroll(40.0 * s.times().to_f64())
+            'y' => s.scroll(0.0 - 40.0 * s.times().to_f64())
+            'o' => if !s.views[v].way_back() { s.say("This is where you began") }
+            'i' => if !s.views[v].way_on() { s.say("There is nothing further on") }
+            'r' => s.redo()
+            'g' => { let at = s.page(); s.say("Page ${at + 1} of $n, ${(at + 1) * 100 / n}%") }
+            _ => return false
+        }
+        s.fit()
+        s.rev += 1
+        return true
+    }
+    match k.ch {
+        PAGE_DOWN => s.scroll(s.views[v].h * 0.92)
+        PAGE_UP => s.scroll(0.0 - s.views[v].h * 0.92)
+        HOME => s.go_page(0)
+        END => s.go_page(n - 1)
+        '+' | '=' => s.zoom(1.15)
+        '-' => s.zoom(1.0 / 1.15)
+        'u' => s.undo()
+        _ => return false
+    }
+    s.rev += 1
+    true
+}
+
+pub fn Session.scroll(mut s: Session, by: f64) { if s.here() is .Some((v, d)) { let n = s.docs[d].len(); let was = s.views[v].at; s.views[v].scroll(0.0, by, n, false); if s.views[v].flow is .One && s.views[v].at != was { s.fit(); if by < 0.0 { let v2 = s.views[v].clone(); s.views[v].to_y = std.f64.max(v2.tall - v2.h, 0.0); s.views[v].y = s.views[v].to_y } }; s.rev += 1 } }
+pub fn Session.zoom(mut s: Session, by: f64) { if s.here() is .Some((v, d)) { let (w, h) = (s.views[v].w, s.views[v].h); s.views[v].zoom_by(s.docs[d], by, w * 0.5, h * 0.4); s.say("${(s.views[v].zoom * 100.0).round().to_u64()}%") } }
+
+pub fn Session.undo(mut s: Session) { if s.di() is .Some(d) { if s.docs[d].step_back() { s.after_step("Undone") } else { s.say("Nothing to undo") } } }
+pub fn Session.redo(mut s: Session) { if s.di() is .Some(d) { if s.docs[d].step_on() { s.after_step("Done again") } else { s.say("Nothing to do again") } } }
+fn Session.after_step(mut s: Session, t: str) { s.picked = .None; s.chosen = []; s.hits = []; s.find_to = 0; s.fit(); if s.di() is .Some(d) { s.grid = std.num.min(s.grid, std.num.max(s.docs[d].len(), 1) - 1) }; s.list_notes(); s.say(t) }
+
+fn Session.read_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let there = s.here()
+    // Without pages only a few keys mean anything.
+    if there is .None {
+        match k.ch { ':' => s.menu(.Actions), '?' => s.help(), 'q' => s.close(true), 'o' => s.menu(.Files), '-' => { let dir = s.out_dir(); s.go_shelf(dir) }, _ => () }
+        return
+    }
+    let .Some((v, d)) = there else { return }
+    if !s.wait.is_empty() { let w = std.mem.take(mut s.wait); s.rev += 1; s.two_keys(w, k); return }
+    if s.present { if s.present_key(k) { return } }
+    if s.auto != 0.0 {
+        match k.ch {
+            'j' | DOWN | '+' | '=' => { s.auto = std.f64.min(s.auto * 1.25, 900.0); s.say("${s.auto.round().to_u64()} points a second"); return }
+            'k' | UP | '-' => { s.auto = std.f64.max(s.auto * 0.8, 6.0); s.say("${s.auto.round().to_u64()} points a second"); return }
+            _ => { s.auto = 0.0; s.say("Stopped"); if k.ch == ESC || k.ch == 32 { return } }
+        }
+    }
+    if k.ctrl { let _ = s.shared_key(k); s.count = ""; return }
+    if k.ch >= '1' && k.ch <= '9' || k.ch == '0' && !s.count.is_empty() { if s.count.len() < 6 { s.count = "${s.count}${std.text.from_scalar(k.ch)}" }; s.rev += 1; return }
+    let split = s.splits_open()
+    match k.ch {
+        'g' | 'z' | 'm' | '\'' | '`' | '[' | ']' | 'y' | '@' | 'Z' => { s.wait = std.text.from_scalar(k.ch); s.rev += 1; return }
+        'j' | DOWN => s.scroll(72.0 * s.times().to_f64())
+        'k' | UP => s.scroll(0.0 - 72.0 * s.times().to_f64())
+        'l' | RIGHT => { let n = s.times(); s.views[v].leaf_by(n.to_i64(), s.docs[d].len()); s.fit() }
+        'h' | LEFT => { let n = s.times(); s.views[v].leaf_by(0 - n.to_i64(), s.docs[d].len()); s.fit() }
+        32 => if k.shift || !s.use_field(false) { s.scroll((if k.shift { 0.0 - 0.92 } else { 0.92 }) * s.views[v].h) }
+        'J' => if split { s.go_pane(.Down) } else { s.views[v].leaf_by(1, s.docs[d].len()); s.fit() }
+        'K' => if split { s.go_pane(.Up) } else { s.look_up() }
+        'H' => if split { s.go_pane(.Left) } else { s.views[v].scroll(-80.0, 0.0, s.docs[d].len(), false) }
+        'L' => if split { s.go_pane(.Right) } else { s.views[v].scroll(80.0, 0.0, s.docs[d].len(), false) }
+        'G' => { if s.count.is_empty() { s.go_page(s.docs[d].len() - 1) } else { let n = s.times(); s.go_page(n - 1) } }
+        '%' => { let n = std.num.min(s.times(), 100); s.go_page(std.num.min(n * s.docs[d].len() / 100, s.docs[d].len() - 1)) }
+        '/' => s.begin_search(false)
+        'n' => s.next_hit(1)
+        'N' => s.next_hit(0 - 1)
+        'f' | 'F' => s.begin_hints()
+        't' => s.toggle_side(.Chapters)
+        'T' => s.begin_grid()
+        'c' => s.cycle()
+        'r' => s.turn_view(1)
+        'R' => s.turn_view(3)
+        'i' => { s.info = !s.info }
+        'v' => s.begin_select(false)
+        'V' => s.begin_select(true)
+        'e' => s.begin_edit()
+        'x' => s.begin_snip()
+        'X' => s.pick_tool(.Hide)
+        'S' => s.pick_tool(.Sign)
+        'P' => s.begin_present()
+        'o' => s.menu(.Files)
+        'O' => s.asks.push(.Pick(.Read))
+        ':' => s.menu(.Actions)
+        '?' => s.help()
+        '-' => { let dir = s.out_dir(); s.go_shelf(dir) }
+        '+' | '=' => s.zoom(1.15)
+        '_' => s.zoom(1.0 / 1.15)
+        '0' => { s.views[v].fit = .Auto; s.fit() }
+        '.' => s.again()
+        'q' => if s.taping is .Some(_) { s.tape_end() } else if split { s.close(false) } else { s.wait = "q"; s.rev += 1; return }
+        TAB => s.next_field(1)
+        BACK_TAB => s.next_field(0 - 1)
+        ENTER => if !s.use_field(true) { s.scroll(s.views[v].h * 0.92) }
+        ESC => s.calm_down()
+        _ => { let _ = s.shared_key(k) }
+    }
+    s.count = ""
+    s.rev += 1
+}
+
+/// Esc puts one thing away after the other.
+fn Session.calm_down(mut s: Session) {
+    s.count = ""
+    if s.info { s.info = false } else if s.field_at is .Some(_) { s.field_at = .None } else if s.hits.len() > 0 || !s.find.is_empty() { s.hits = []; s.find = ""; s.find_doc = 0 } else if s.beside is .Some(_) { s.beside = .None } else if s.calm { s.calm = false }
+    s.rev += 1
+}
+
+/// The second key of two.
+fn Session.two_keys(mut s: Session, w: str, k: Key) needs { std.sys.Fs } {
+    let .Some((v, d)) = s.here() else { return }
+    if k.ch == ESC { s.count = ""; return }
+    match w {
+        "g" => match k.ch {
+            'g' => { let n = if s.count.is_empty() { 1 } else { s.times() }; s.go_page(n - 1) }
+            't' => s.next_doc_by(1)
+            'T' => s.next_doc_by(0 - 1)
+            'f' => s.menu(.Files)
+            'h' => s.go_home()
+            'i' => s.run("tint")
+            'n' => s.toggle_side(.Notes)
+            'x' => s.begin_export()
+            'o' => s.run("ocr")
+            'a' => { s.auto = 42.0; s.say("Scrolling by itself. j and k change how fast, Esc stops it") }
+            'r' => s.run("reveal")
+            's' => s.pick_tool(.Sign)
+            '/' => s.begin_grep()
+            'p' => s.menu(.Docs)
+            'v' => if s.sel is .Some(_) { s.mode = .Select } else { s.begin_select(false) }
+            _ => ()
+        }
+        "z" => match k.ch {
+            'w' => { s.views[v].fit = .Width; s.fit(); s.say("As wide as the window") }
+            'p' => { s.views[v].fit = .Page; s.fit(); s.say("The whole page") }
+            't' => s.run("trim")
+            'z' | '0' => { s.views[v].fit = .Auto; s.fit(); s.say("As large as reads well") }
+            'i' => s.zoom(1.15)
+            'o' => s.zoom(1.0 / 1.15)
+            '1' => { s.views[v].fit = .Free; s.views[v].zoom = 1.0; s.fit(); s.say("100%") }
+            _ => ()
+        }
+        "m" => if k.ch > 32 && k.ch < 0xe000 {
+            let at = s.views[v].stop()
+            let next: Vec<Spot> = []
+            for q in s.docs[d].spots { if q.name != k.ch { next.push(q.clone()) } }
+            next.push(Spot { name: k.ch, page: at.page, y: at.down })
+            s.docs[d].spots = move next
+            s.say("Marked ${std.text.from_scalar(k.ch)} on page ${at.page + 1}")
+        }
+        "'" | "`" => {
+            if k.ch == '\'' || k.ch == '`' { let _ = s.views[v].way_back(); s.fit(); return }
+            for q in s.docs[d].spots.clone() { if q.name == k.ch { s.go_stop(Stop { page: q.page, down: q.y }); return } }
+            s.say("Nothing is marked ${std.text.from_scalar(k.ch)}")
+        }
+        "[" => { if k.ch == '[' { s.step_chapter(0 - 1) } else if k.ch == 'n' || k.ch == 'a' { s.step_note(0 - 1) } }
+        "]" => { if k.ch == ']' { s.step_chapter(1) } else if k.ch == 'n' || k.ch == 'a' { s.step_note(1) } }
+        "y" => match k.ch {
+            'y' => { let p = s.page(); if s.docs[d].leaf_at(p) is .Some(n) { let t = s.docs[d].leaves[n].text; s.asks.push(.Copy(t.said(0, t.units.len()))); s.say("Copied all the words of page ${p + 1}") } }
+            'p' => { s.asks.push(.Copy(s.docs[d].path.clone())); s.say("Copied where it is") }
+            'i' => { let p = s.page(); let (pw, ph) = s.docs[d].geo(p).size(); s.snip = .Some((p, leaf.area(0.0, 0.0, pw, ph))); s.take_part(true) }
+            _ => ()
+        }
+        "q" => if k.ch > 32 && k.ch < 127 { s.tape_begin(k.ch) }
+        "@" => { let name = if k.ch == '@' { s.last_tape } else { k.ch }; let n = s.times(); let keys: Vec<Key> = []; for (c, all) in s.tapes { if c == name { keys = all.clone() } }; if keys.len() == 0 { s.say("Nothing is recorded there") } else { s.last_tape = name; for _ in 0..std.num.min(n, 500) { s.play(keys.clone()) } } }
+        "Z" => if k.ch == 'Z' { if s.docs[d].dirty { s.leaving = true; s.leaving_all = false; s.save("", leaf.Press {}) } else { s.close(true) } } else if k.ch == 'Q' { s.close(true) }
+        _ => ()
+    }
+    s.count = ""
+}
+
+fn Session.tape_begin(mut s: Session, c: u32) {
+    let next: Vec<(u32, Vec<Key>)> = []
+    for (o, all) in s.tapes { if o != c { next.push((o, all.clone())) } }
+    next.push((c, []))
+    s.tapes = move next
+    s.taping = .Some(c)
+    s.say("Recording ${std.text.from_scalar(c)}")
+}
+fn Session.tape_end(mut s: Session) {
+    // The q that ends it isn't part of it.
+    let n = s.tapes.len()
+    if n > 0 { let _ = s.tapes[n - 1].1.try_pop() }
+    s.taping = .None
+    s.say("Recorded. @ and its letter play it")
+}
+
+/// What was done last, once more.
+fn Session.again(mut s: Session) needs { std.sys.Fs } { let t = s.last_does.clone(); if t.is_empty() { s.say("Nothing to do again") } else { s.run(t) } }
+
+// ---------------------------------------------------------------- choosing words
+
+fn Session.select_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if !s.wait.is_empty() {
+        let w = std.mem.take(mut s.wait)
+        if w == "g" { if k.ch == 'g' { s.sel_by('g', 1) } else if k.ch == '/' { let t = flowing(s.chosen_text()); s.leave_select(); s.begin_grep(); s.line = Line.of(t); s.grep_now() } }
+        else if k.ch == 'w' || k.ch == 's' || k.ch == 'p' { s.sel_whole(k.ch) }
+        s.rev += 1
+        return
+    }
+    if k.ch >= '1' && k.ch <= '9' || k.ch == '0' && !s.count.is_empty() { s.count = "${s.count}${std.text.from_scalar(k.ch)}"; return }
+    if k.ctrl { let _ = s.shared_key(k); return }
+    match k.ch {
+        ESC | 'q' => s.leave_select()
+        'h' | 'j' | 'k' | 'l' | 'w' | 'e' | 'b' | '(' | ')' | '{' | '}' | '0' | '^' | '$' | 'G' => { let n = s.times(); s.sel_by(k.ch, n) }
+        LEFT => s.sel_by('h', 1)
+        RIGHT => s.sel_by('l', 1)
+        DOWN => s.sel_by('j', 1)
+        UP => s.sel_by('k', 1)
+        'g' => s.wait = "g"
+        'i' | 'a' => s.wait = "i"
+        'o' => if s.sel is .Some(q) { s.sel = .Some(Sel { from: q.to, to: q.from, line: q.line }) }
+        // Once more: it begins here.
+        'v' => if s.sel is .Some(q) { if q.line { s.sel = .Some(Sel { line: false, ..q }) } else { s.sel = .Some(Sel { from: q.to, to: q.to }) } }
+        'V' => if s.sel is .Some(q) { s.sel = .Some(Sel { line: !q.line, ..q }) }
+        'y' => { let t = flowing(s.chosen_text()); s.asks.push(.Copy(t.clone())); s.leave_select(); s.say("Copied “${clip_words(t, 40)}”") }
+        'Y' => { s.asks.push(.Copy(s.chosen_text())); s.leave_select(); s.say("Copied, line by line") }
+        's' | ENTER => { let _ = s.mark_sel(.Glow) }
+        '_' => { let _ = s.mark_sel(.Under) }
+        '-' => { let _ = s.mark_sel(.Strike) }
+        'c' => if s.mark_sel(.Glow) is .Some((p, i)) { s.cover(.Note); s.fresh = true; s.note_for = .Comment(p, i); s.line = Line {} }
+        'X' => { let _ = s.mark_sel(.Hide); s.say("Covered. What is under it goes when you save") }
+        TAB => { s.hue_glow = round_by(s.hue_glow, 1, 6); s.say(HUE_NAMES[s.hue_glow]) }
+        BACK_TAB => { s.hue_glow = round_by(s.hue_glow, 0 - 1, 6); s.say(HUE_NAMES[s.hue_glow]) }
+        'K' => { let t = flowing(s.chosen_text()); if t.len() < 2 { s.sel_whole('w'); t = flowing(s.chosen_text()) }; s.ask_meaning(t) }
+        '*' | '/' | 'n' => { let t = flowing(s.chosen_text()); if t.len() < 2 { s.sel_whole('w'); t = flowing(s.chosen_text()) }; s.leave_select(); s.search_for(t, false) }
+        ':' => s.menu(.Actions)
+        '?' => s.help()
+        _ => ()
+    }
+    s.count = ""
+    s.rev += 1
+}
+/// Text cut after `n` letters.
+pub fn clip_words(t: str, n: u64) -> str { if t.len() <= n { t.clone() } else { "${t[..t.floor_char_boundary(n)].clone().trim()}…" } }
+
+pub fn Session.ask_meaning(mut s: Session, w: str) { let t = w.trim().clone(); if t.is_empty() { return }; s.doing = "Looking it up…"; s.queue.push(.Meaning { word: t }) }
+fn Session.look_up(mut s: Session) { if !s.find.is_empty() { let t = s.find.clone(); s.ask_meaning(t) } else { s.begin_select(false); s.say("Choose a word, then K") } }
+
+// ---------------------------------------------------------------- marking
+
+fn Session.edit_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if k.ctrl { let _ = s.shared_key(k); return }
+    let on = s.picked_there() is .Some(_)
+    let turn = s.docs[s.di() ?? 0].geo(s.page()).turn
+    let _ = turn
+    match k.ch {
+        ESC | 'q' => if s.draft is .Some(_) { s.draft = .None; s.grab = .None } else if on { s.picked = .None } else if s.tool is .Some(_) { s.tool = .None } else { s.mode = .Read }
+        'p' => s.pick_tool(.Pen)
+        'A' => s.pick_tool(.Arrow)
+        's' => s.pick_tool(.Frame)
+        'i' => if on { s.write_on() } else { s.pick_tool(.Text) }
+        'S' => s.pick_tool(.Sign)
+        'X' => s.pick_tool(.Hide)
+        'v' => { s.mode = .Read; s.begin_select(false) }
+        'x' => if on { s.rub_mark() } else { s.begin_snip() }
+        'h' | LEFT => if on { s.shift_mark(-3.0, 0.0, true) } else if s.here() is .Some((v, d)) { s.views[v].leaf_by(0 - 1, s.docs[d].len()); s.fit() }
+        'l' | RIGHT => if on { s.shift_mark(3.0, 0.0, true) } else if s.here() is .Some((v, d)) { s.views[v].leaf_by(1, s.docs[d].len()); s.fit() }
+        'j' | DOWN => if on { s.shift_mark(0.0, 3.0, true) } else { s.scroll(72.0) }
+        'k' | UP => if on { s.shift_mark(0.0, -3.0, true) } else { s.scroll(-72.0) }
+        'H' => s.shift_mark(-24.0, 0.0, true)
+        'L' => s.shift_mark(24.0, 0.0, true)
+        'J' => s.shift_mark(0.0, 24.0, true)
+        'K' => s.shift_mark(0.0, -24.0, true)
+        '+' | '=' => if on || s.tool is .Some(_) { s.grow_mark(1.1) } else { s.zoom(1.15) }
+        '-' => if on || s.tool is .Some(_) { s.grow_mark(1.0 / 1.1) } else { s.zoom(1.0 / 1.15) }
+        ']' => s.thicker(1.25)
+        '[' => s.thicker(0.8)
+        'd' | RUBOUT | DELETE => if on { s.rub_mark() }
+        'c' => s.write_on()
+        TAB => s.pick_next(1)
+        BACK_TAB => s.pick_next(0 - 1)
+        ENTER => if on { s.picked = .None } else if s.tool is .Some(t) { s.put_middle(t) }
+        32 => s.scroll((if s.here() is .Some((v, _)) { s.views[v].h } else { 0.0 }) * (if k.shift { -0.92 } else { 0.92 }))
+        ':' => s.menu(.Actions)
+        '?' => s.help()
+        '/' => { s.mode = .Read; s.begin_search(false) }
+        _ => if k.ch >= '1' && k.ch <= '8' { s.dye((k.ch - '1').to_u64()) } else { let _ = s.shared_key(k) }
+    }
+    s.rev += 1
+}
+
+// ---------------------------------------------------------------- showing it to others
+
+pub fn Session.begin_present(mut s: Session) {
+    let .Some((v, _)) = s.here() else { return }
+    if s.present { s.end_present(); return }
+    s.before = .Some(s.views[v].clone())
+    s.present = true
+    s.sel = .None
+    s.beside = .None
+    let at = s.page()
+    s.views[v].flow = .One
+    s.views[v].fit = .Page
+    s.views[v].trim = false
+    s.fit()
+    s.views[v].put(Stop { page: at })
+    s.fit()
+    s.asks.push(.Full)
+    s.rev += 1
+}
+fn Session.end_present(mut s: Session) {
+    s.present = false
+    if s.here() is .Some((v, _)) { let at = s.page(); if s.before is .Some(w) { s.views[v].flow = w.flow; s.views[v].fit = w.fit; s.views[v].zoom = w.zoom; s.views[v].trim = w.trim }; s.fit(); s.views[v].put(Stop { page: at }) }
+    s.before = .None
+    s.fit()
+    s.asks.push(.Full)
+    s.rev += 1
+}
+fn Session.present_key(mut s: Session, k: Key) -> bool {
+    let .Some((v, d)) = s.here() else { return false }
+    let n = s.docs[d].len()
+    match k.ch {
+        'j' | 'l' | 32 | DOWN | RIGHT | PAGE_DOWN | ENTER | 'n' => { let by: i64 = if k.shift { 0 - 1 } else { 1 }; s.views[v].leaf_by(by, n) }
+        'k' | 'h' | UP | LEFT | PAGE_UP | RUBOUT => s.views[v].leaf_by(0 - 1, n)
+        'b' => s.dark = !s.dark
+        ESC | 'q' | 'P' => { s.dark = false; s.end_present(); return true }
+        _ => return false
+    }
+    if k.ch != 'b' { s.dark = false }
+    s.fit()
+    s.rev += 1
+    true
+}

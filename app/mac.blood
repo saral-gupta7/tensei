@@ -1,0 +1,139 @@
+/// What a Mac's window does that the window kit has no word for. All of it on the window's own thread.
+namespace tenseiapp
+
+pub extern service Calls {
+    fn add(class: u64, m: u64, f: std.ffi.CFn<fn(u64, u64, u64, u64) -> u64>, kind: std.ffi.CStr) -> u64 = "class_replaceMethod";
+    fn class_of(o: u64) -> u64 = "object_getClass";
+    @c_symbol("tensei_opened") fn opened() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> u64>;
+    @c_symbol("tensei_over") fn over() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> u64>;
+    @c_symbol("tensei_dropped") fn dropped() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> u64>;
+}
+
+/// What is held on to between frames.
+pub struct Frame { window: u64 = 0, pinch: u64 = 0, last: f64 = 0.0, buttons: bool = true, glass: u64 = 0, shines: bool = false }
+
+fn app() -> u64 needs { leaf.Mac } { leaf.Mac.ask(leaf.Mac.kind(c"NSApplication"), leaf.Mac.name(c"sharedApplication")) }
+
+/// Finds the window, and has it listen for a pinch, for files that are dropped on it, and for those the Finder sends.
+pub fn Frame.meet(mut f: Frame) needs { leaf.Mac, Calls } {
+    if f.window != 0 { return }
+    let pool = leaf.Mac.hold()
+    let all = leaf.Mac.ask(app(), leaf.Mac.name(c"windows"))
+    if leaf.Mac.ask(all, leaf.Mac.name(c"count")) > 0 {
+        f.window = leaf.Mac.one(all, leaf.Mac.name(c"objectAtIndex:"), 0)
+        // The slim kind of bar, with the round buttons in the middle of it.
+        let _ = leaf.Mac.one(f.window, leaf.Mac.name(c"setToolbarStyle:"), 4)
+        f.pinch = leaf.Mac.two(leaf.Mac.ask(leaf.Mac.kind(c"NSMagnificationGestureRecognizer"), leaf.Mac.name(c"alloc")), leaf.Mac.name(c"initWithTarget:action:"), 0, 0)
+        let _ = leaf.Mac.one(leaf.Mac.ask(f.window, leaf.Mac.name(c"contentView")), leaf.Mac.name(c"addGestureRecognizer:"), f.pinch)
+        listen(f.window)
+        f.lay_glass()
+    }
+    leaf.Mac.free(pool)
+}
+
+/// Behind what the window draws: what lies under the window itself, blurred. Hidden until it is wanted.
+fn Frame.lay_glass(mut f: Frame) needs { leaf.Mac } {
+    let root = leaf.Mac.ask(f.window, leaf.Mac.name(c"contentView"))
+    let views = leaf.Mac.ask(root, leaf.Mac.name(c"subviews"))
+    if leaf.Mac.ask(views, leaf.Mac.name(c"count")) == 0 { return }
+    let front = leaf.Mac.ask(views, leaf.Mac.name(c"lastObject"))
+    let v = leaf.Mac.ask(leaf.Mac.kind(c"NSVisualEffectView"), leaf.Mac.name(c"new"))
+    let _ = leaf.Mac.one(v, leaf.Mac.name(c"setBlendingMode:"), 0)
+    let _ = leaf.Mac.one(v, leaf.Mac.name(c"setState:"), 1)
+    let _ = leaf.Mac.one(v, leaf.Mac.name(c"setMaterial:"), 15)
+    let _ = leaf.Mac.one(v, leaf.Mac.name(c"setHidden:"), 1)
+    let _ = leaf.Mac.one(v, leaf.Mac.name(c"setAutoresizingMask:"), 18)
+    leaf.give(v, "frame", leaf.Mac.one(root, leaf.Mac.name(c"valueForKey:"), leaf.theirs("bounds")))
+    // -1 is below.
+    let _ = leaf.Mac.three(root, leaf.Mac.name(c"addSubview:positioned:relativeTo:"), v, 0xffff_ffff_ffff_ffff, front)
+    f.glass = v
+}
+pub fn Frame.shine(mut f: Frame, on: bool) needs { leaf.Mac } { if f.glass == 0 || f.shines == on { return }; f.shines = on; let _ = leaf.Mac.one(f.glass, leaf.Mac.name(c"setHidden:"), if on { 0 } else { 1 }) }
+
+/// How much larger two fingers have made things since the last time; 1 when they haven't.
+pub fn Frame.pinched(mut f: Frame) -> f64 needs { leaf.Mac } {
+    if f.pinch == 0 { return 1.0 }
+    let state = leaf.Mac.ask(f.pinch, leaf.Mac.name(c"state"))
+    if state != 1 && state != 2 { f.last = 0.0; return 1.0 }
+    let pool = leaf.Mac.hold()
+    let said = leaf.Mac.one(f.pinch, leaf.Mac.name(c"valueForKey:"), leaf.theirs("magnification"))
+    let all: [f64; 1] = [0.0]
+    // 13 is a fraction of eight bytes.
+    if said != 0 { let _ = leaf.Mac.number_in(said, 13, mut all) }
+    leaf.Mac.free(pool)
+    let by = (1.0 + all[0]) / std.f64.max(1.0 + f.last, 0.05)
+    f.last = all[0]
+    if by > 0.05 && by < 20.0 { by } else { 1.0 }
+}
+
+pub fn Frame.is_whole(f: Frame) -> bool needs { leaf.Mac } { f.window != 0 && (leaf.Mac.ask(f.window, leaf.Mac.name(c"styleMask")) & 16384) != 0 }
+pub fn Frame.make_whole(f: Frame) needs { leaf.Mac } { if f.window != 0 { let _ = leaf.Mac.one(f.window, leaf.Mac.name(c"toggleFullScreen:"), 0) } }
+
+/// Shows or hides the three round buttons.
+pub fn Frame.show_buttons(mut f: Frame, on: bool) needs { leaf.Mac } {
+    if f.window == 0 || f.buttons == on { return }
+    f.buttons = on
+    for i in 0..3u64 { let _ = leaf.Mac.one(leaf.Mac.one(f.window, leaf.Mac.name(c"standardWindowButton:"), i), leaf.Mac.name(c"setHidden:"), if on { 0 } else { 1 }) }
+}
+
+/// The fine cross for drawing round something, which the window kit doesn't have.
+pub fn cross_pointer() needs { leaf.Mac } { let _ = leaf.Mac.ask(leaf.Mac.ask(leaf.Mac.kind(c"NSCursor"), leaf.Mac.name(c"crosshairCursor")), leaf.Mac.name(c"set")) }
+
+/// Puts the pointer away until it moves again.
+pub fn hide_pointer() needs { leaf.Mac } { let _ = leaf.Mac.one(leaf.Mac.kind(c"NSCursor"), leaf.Mac.name(c"setHiddenUntilMouseMoves:"), 1) }
+
+/// Puts Tensei in front of the other programs.
+pub fn come_forward() needs { leaf.Mac } { let _ = leaf.Mac.one(app(), leaf.Mac.name(c"activateIgnoringOtherApps:"), 1) }
+
+// Files that are dropped on the window, and those that the Finder opens with Tensei. The Mac calls these three by
+// itself; they leave the list where `sent` finds it.
+
+fn box_of_mail() -> u64 needs { leaf.Mac } { leaf.Mac.ask(leaf.Mac.ask(leaf.Mac.kind(c"NSThread"), leaf.Mac.name(c"mainThread")), leaf.Mac.name(c"threadDictionary")) }
+
+@c_fn("tensei_opened")
+fn on_opened(me: u64, m: u64, who: u64, urls: u64) -> u64 needs { leaf.Mac } { leaf.put(box_of_mail(), "tensei.sent", urls); 0 }
+
+/// 1 is a copy: the pointer gets a plus.
+@c_fn("tensei_over")
+fn on_over(me: u64, m: u64, drag: u64, x: u64) -> u64 { 1 }
+
+@c_fn("tensei_dropped")
+fn on_dropped(me: u64, m: u64, drag: u64, x: u64) -> u64 needs { leaf.Mac } {
+    let kinds = leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), leaf.Mac.kind(c"NSURL"))
+    leaf.put(box_of_mail(), "tensei.sent", leaf.Mac.two(leaf.Mac.ask(drag, leaf.Mac.name(c"draggingPasteboard")), leaf.Mac.name(c"readObjectsForClasses:options:"), kinds, 0))
+    1
+}
+
+fn listen(window: u64) needs { leaf.Mac, Calls } {
+    let boss = leaf.Mac.ask(app(), leaf.Mac.name(c"delegate"))
+    if boss != 0 {
+        let _ = Calls.add(Calls.class_of(boss), leaf.Mac.name(c"application:openURLs:"), Calls.opened(), c"v@:@@")
+        // It is asked only once what its delegate knows.
+        let _ = leaf.Mac.one(app(), leaf.Mac.name(c"setDelegate:"), 0)
+        let _ = leaf.Mac.one(app(), leaf.Mac.name(c"setDelegate:"), boss)
+    }
+    // The one in front gets the pointer, and so the files.
+    let root = leaf.Mac.ask(window, leaf.Mac.name(c"contentView"))
+    let views = leaf.Mac.ask(root, leaf.Mac.name(c"subviews"))
+    let front = if leaf.Mac.ask(views, leaf.Mac.name(c"count")) > 0 { leaf.Mac.ask(views, leaf.Mac.name(c"lastObject")) } else { root }
+    let class = Calls.class_of(front)
+    let _ = Calls.add(class, leaf.Mac.name(c"draggingEntered:"), Calls.over(), c"Q@:@")
+    let _ = Calls.add(class, leaf.Mac.name(c"draggingUpdated:"), Calls.over(), c"Q@:@")
+    let _ = Calls.add(class, leaf.Mac.name(c"performDragOperation:"), Calls.dropped(), c"B@:@")
+    let _ = leaf.Mac.one(front, leaf.Mac.name(c"registerForDraggedTypes:"), leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), leaf.theirs("public.file-url")))
+}
+
+/// Files that came since the last time.
+pub fn sent() -> Vec<str> needs { leaf.Mac } {
+    let out: Vec<str> = []
+    let pool = leaf.Mac.hold()
+    let mail = box_of_mail()
+    let all = leaf.Mac.one(mail, leaf.Mac.name(c"objectForKey:"), leaf.theirs("tensei.sent"))
+    for i in 0..leaf.Mac.ask(all, leaf.Mac.name(c"count")) {
+        let p = leaf.ours(leaf.Mac.ask(leaf.Mac.one(all, leaf.Mac.name(c"objectAtIndex:"), i), leaf.Mac.name(c"path")))
+        if p.starts_with("/") { out.push(p) }
+    }
+    if all != 0 { let _ = leaf.Mac.one(mail, leaf.Mac.name(c"removeObjectForKey:"), leaf.theirs("tensei.sent")) }
+    leaf.Mac.free(pool)
+    out
+}

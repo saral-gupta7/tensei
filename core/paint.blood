@@ -1,0 +1,484 @@
+/// The painting of each theme, made of light, ridges and a few shapes. Everything stands in a frame 1000 high, however
+/// large the picture is.
+namespace tensei
+
+/// Numbers that look like chance and are the same every time.
+struct Dice { n: u64 }
+fn Dice.roll(mut d: Dice) -> f64 { d.n = std.hash.xxh64("tensei", d.n + 1); (d.n % 100000).to_f64() / 100000.0 }
+fn Dice.of(mut d: Dice, a: f64, b: f64) -> f64 { a + (b - a) * d.roll() }
+
+struct Art { b: leaf.Brush, u: f64, w: f64, d: Dice }
+
+fn Art.p(a: Art, x: f64, y: f64) -> leaf.P2 { leaf.p2(x * a.u, y * a.u) }
+fn Art.poly(a: Art, l: [(f64, f64)], c: u32, see: f64) needs { leaf.Mac } { let q: Vec<leaf.P2> = []; for (x, y) in l { q.push(a.p(x, y)) }; a.b.poly(q, c, see) }
+fn Art.line(a: Art, l: [(f64, f64)], wide: f64, c: u32, see: f64) needs { leaf.Mac } { let q: Vec<leaf.P2> = []; for (x, y) in l { q.push(a.p(x, y)) }; a.b.line(q, wide * a.u, c, see) }
+fn Art.rect(a: Art, x: f64, y: f64, w: f64, h: f64, c: u32, see: f64) needs { leaf.Mac } { a.b.rect(x * a.u, y * a.u, w * a.u, h * a.u, c, see) }
+fn Art.disc(a: Art, x: f64, y: f64, r: f64, c: u32, see: f64) needs { leaf.Mac } { a.b.disc(x * a.u, y * a.u, r * a.u, c, see) }
+fn Art.oval(a: Art, x: f64, y: f64, rx: f64, ry: f64, c: u32, see: f64) needs { leaf.Mac } { a.b.oval(x * a.u, y * a.u, rx * a.u, ry * a.u, c, see) }
+fn Art.ring(a: Art, x: f64, y: f64, r: f64, wide: f64, c: u32, see: f64) needs { leaf.Mac } { a.b.ring(x * a.u, y * a.u, r * a.u, wide * a.u, c, see) }
+fn Art.glow(a: Art, x: f64, y: f64, r: f64, c: u32, see: f64) needs { leaf.Mac } { a.b.glow(x * a.u, y * a.u, r * a.u, c, see) }
+fn Art.fall(a: Art, y0: f64, y1: f64, c: u32, s0: f64, d: u32, s1: f64) needs { leaf.Mac } { a.b.fall(y0 * a.u, y1 * a.u, c, s0, d, s1) }
+
+/// Hills: one long line that goes up and down by about `tall`, and everything under it.
+fn Art.ridge(mut a: Art, y: f64, tall: f64, rough: f64, c: u32, see: f64) needs { leaf.Mac } {
+    let l: Vec<leaf.P2> = [a.p(-10.0, 1010.0)]
+    let (p, q, r, s) = (a.d.of(0.0, 6.0), a.d.of(0.0, 6.0), a.d.of(0.0, 6.0), a.d.of(0.0, 6.0))
+    let x = -10.0f64
+    while x < a.w + 20.0 {
+        let t = x / 1000.0
+        let v = (t * 2.3 + p).sin() * 0.55 + (t * 5.1 + q).sin() * 0.28 + ((t * 13.0 + r).sin() * 0.12 + (t * 29.0 + s).sin() * 0.07 + (t * 71.0 + p).sin() * 0.03) * rough
+        l.push(a.p(x, y - v * tall))
+        x += 6.0
+    }
+    l.push(a.p(a.w + 20.0, 1010.0))
+    a.b.poly(l, c, see)
+}
+fn Art.stars(mut a: Art, n: u64, low: f64, c: u32) needs { leaf.Mac } { for _ in 0..n { let x = a.d.of(0.0, a.w); let y = a.d.of(0.0, low); let r = a.d.of(0.6, 2.1); a.disc(x, y, r, c, a.d.of(0.25, 0.95) * (1.0 - y / low * 0.6)) } }
+/// A cloud: a flat foot, and heaps on it.
+fn Art.cloud(mut a: Art, x: f64, y: f64, size: f64, c: u32, see: f64) needs { leaf.Mac } {
+    for i in 0..9u64 { let t = i.to_f64() / 8.0; let r = size * (0.12 + 0.2 * (t * 3.1416).sin()) * a.d.of(0.8, 1.15); a.oval(x + (t - 0.5) * size * 1.6, y - r * 0.55, r * 1.25, r * 0.85, c, see) }
+}
+fn Art.birds(mut a: Art, n: u64, x: f64, y: f64, over: f64, size: f64, c: u32) needs { leaf.Mac } { for _ in 0..n { let bx = x + a.d.of(0.0 - over, over); let by = y + a.d.of(0.0 - over * 0.4, over * 0.4); let s = size * a.d.of(0.6, 1.3); a.line([(bx - s, by - s * 0.45), (bx - s * 0.4, by - s * 0.5), (bx, by), (bx + s * 0.4, by - s * 0.5), (bx + s, by - s * 0.35)], s * 0.16 + 1.0, c, 0.85) } }
+/// Lights and still water under `y`.
+fn Art.water(mut a: Art, y: f64, c: u32, n: u64, x: f64, wide: f64) needs { leaf.Mac } { for i in 0..n { let t = i.to_f64() / n.to_f64(); let q = y + t * t * (1000.0 - y); let w = wide * a.d.of(0.25, 1.0) * (0.4 + t); let o = a.d.of(-0.3, 0.3) * wide; a.line([(x + o - w * 0.5, q), (x + o + w * 0.5, q)], 1.0 + t * 4.0, c, 0.5 * (1.0 - t * 0.55)) } }
+fn Art.town(mut a: Art, y: f64, low: f64, high: f64, c: u32, lit: u32, see: f64) needs { leaf.Mac } {
+    let x = -20.0f64
+    while x < a.w + 20.0 {
+        let w = a.d.of(36.0, 96.0)
+        let h = a.d.of(low, high)
+        a.rect(x, y - h, w, 1010.0 - y + h, c, 1.0)
+        if see > 0.0 { let gx = x + 9.0; while gx + 8.0 < x + w { let gy = y - h + 12.0; while gy < 990.0 { if a.d.roll() < see { a.rect(gx, gy, 6.0, 9.0, lit, a.d.of(0.35, 0.95)) }; gy += 19.0 }; gx += 14.0 } }
+        x += w + a.d.of(-2.0, 12.0)
+    }
+}
+fn Art.petals(mut a: Art, n: u64, c: u32, size: f64) needs { leaf.Mac } { for _ in 0..n { let x = a.d.of(0.0, a.w); let y = a.d.of(0.0, 1000.0); let s = size * a.d.of(0.5, 1.5); let t = a.d.of(0.0, 6.28); let (dx, dy) = (t.cos() * s, t.sin() * s); a.poly([(x - dx, y - dy), (x - dy * 0.4, y + dx * 0.4), (x + dx, y + dy), (x + dy * 0.45, y - dx * 0.45)], c, a.d.of(0.4, 0.95)) } }
+fn Art.pine(a: Art, x: f64, y: f64, h: f64, c: u32) needs { leaf.Mac } { for i in 0..4u64 { let t = i.to_f64() / 4.0; let top = y - h + h * t * 0.72; let w = h * (0.1 + 0.075 * i.to_f64()); a.poly([(x, top), (x - w, top + h * 0.34), (x + w, top + h * 0.34)], c, 1.0) }; a.rect(x - h * 0.02, y - h * 0.1, h * 0.04, h * 0.12, c, 1.0) }
+fn Art.ship(a: Art, x: f64, y: f64, s: f64, c: u32, sail: u32) needs { leaf.Mac } {
+    a.poly([(x - 100.0 * s, y - 24.0 * s), (x - 78.0 * s, y + 20.0 * s), (x + 74.0 * s, y + 20.0 * s), (x + 112.0 * s, y - 36.0 * s), (x + 84.0 * s, y - 14.0 * s), (x - 60.0 * s, y - 12.0 * s)], c, 1.0)
+    for (mx, mh, k) in [(-42.0f64, 150.0f64, 0.8f64), (22.0f64, 192.0f64, 1.0f64)] {
+        a.line([(x + mx * s, y - 10.0 * s), (x + mx * s, y - mh * s)], 5.0 * s, c, 1.0)
+        a.poly([(x + (mx - 40.0 * k) * s, y - (mh - 14.0) * s), (x + (mx + 40.0 * k) * s, y - (mh - 14.0) * s), (x + (mx + 54.0 * k) * s, y - (mh - 78.0 * k) * s), (x + (mx + 48.0 * k) * s, y - (mh - 112.0 * k) * s), (x + (mx - 46.0 * k) * s, y - (mh - 112.0 * k) * s), (x + (mx - 34.0 * k) * s, y - (mh - 70.0 * k) * s)], sail, 1.0)
+        a.poly([(x + mx * s, y - (mh + 16.0) * s), (x + (mx - 30.0) * s, y - (mh + 8.0) * s), (x + mx * s, y - mh * s)], c, 1.0)
+    }
+}
+
+pub fn painting(i: u64, w: u64, h: u64) -> image.Image needs { leaf.Mac } {
+    let t = THEMES[i].clone()
+    let a = Art { b: leaf.brush(w, h), u: h.to_f64() / 1000.0, w: w.to_f64() * 1000.0 / h.to_f64(), d: Dice { n: i * 7 + 3 } }
+    let cx = a.w * 0.5
+    let dark = mix(t.high, 0x000000, 0.55)
+    let (hi, lo, ac, wa) = (t.high, t.low, t.accent, t.warm)
+    a.fall(0.0, 760.0, hi, 1.0, lo, 1.0)
+    a.fall(759.0, 1000.0, lo, 1.0, mix(lo, hi, 0.55), 1.0)
+    match t.scene {
+        .Gate => {
+            a.stars(70, 380.0, 0xffe6d2)
+            a.glow(cx, 560.0, 620.0, 0xff7a4a, 0.8)
+            a.disc(cx, 560.0, 232.0, 0xff6b45, 1.0)
+            a.ridge(700.0, 60.0, 1.0, mix(lo, dark, 0.45), 1.0)
+            a.ridge(740.0, 34.0, 1.4, mix(lo, dark, 0.72), 1.0)
+            a.fall(752.0, 1000.0, mix(lo, dark, 0.5), 1.0, 0x140c0c, 1.0)
+            a.water(764.0, 0xff9a6c, 26, cx, 420.0)
+            let g: u32 = 0x1a0c0b
+            for s in [-1.0f64, 1.0f64] { a.poly([(cx + s * 158.0, 392.0), (cx + s * 134.0, 392.0), (cx + s * 146.0, 868.0), (cx + s * 178.0, 868.0)], g, 1.0); a.rect(cx + s * 162.0 - 24.0, 846.0, 48.0, 26.0, g, 1.0) }
+            a.poly([(cx - 268.0, 330.0), (cx - 120.0, 352.0), (cx, 356.0), (cx + 120.0, 352.0), (cx + 268.0, 330.0), (cx + 256.0, 376.0), (cx + 120.0, 392.0), (cx - 120.0, 392.0), (cx - 256.0, 376.0)], g, 1.0)
+            a.rect(cx - 206.0, 446.0, 412.0, 24.0, g, 1.0)
+            a.rect(cx - 13.0, 390.0, 26.0, 60.0, g, 1.0)
+            a.birds(7, cx + 330.0, 300.0, 170.0, 15.0, 0x1a0c0b)
+        }
+        .Sword => {
+            a.stars(150, 640.0, 0xdfe8ff)
+            a.glow(cx + 250.0, 300.0, 520.0, 0xbcd4ff, 0.5)
+            a.disc(cx + 250.0, 300.0, 150.0, 0xeef3ff, 1.0)
+            a.disc(cx + 312.0, 268.0, 140.0, mix(hi, lo, 0.3), 1.0)
+            for (x, w, y) in [(cx - 520.0f64, 130.0f64, 420.0f64), (cx - 380.0f64, 90.0f64, 330.0f64), (cx - 280.0f64, 150.0f64, 500.0f64)] { a.rect(x, y, w, 600.0, 0x1b2536, 1.0); a.poly([(x - 26.0, y), (x + w + 26.0, y), (x + w * 0.5, y - 66.0)], 0x141c2a, 1.0) }
+            a.ridge(800.0, 40.0, 1.0, 0x10161f, 1.0)
+            a.line([(cx + 60.0, 330.0), (cx + 4.0, 850.0)], 13.0, 0xdce6f5, 1.0)
+            a.line([(cx + 66.0, 332.0), (cx + 10.0, 850.0)], 4.0, 0x7d8ea8, 1.0)
+            a.line([(cx + 34.0, 322.0), (cx + 88.0, 330.0)], 15.0, 0x0a0d14, 1.0)
+            a.line([(cx + 61.0, 320.0), (cx + 74.0, 200.0)], 17.0, 0x0a0d14, 1.0)
+            a.line([(cx + 74.0, 206.0), (cx + 112.0, 262.0), (cx + 104.0, 330.0)], 4.0, ac, 1.0)
+            for (x, y) in [(cx - 90.0f64, 420.0f64), (cx + 420.0f64, 520.0f64), (cx + 200.0f64, 610.0f64)] { a.poly([(x, y), (x - 34.0, y - 30.0), (x - 26.0, y + 8.0)], 0x05070b, 1.0); a.poly([(x, y), (x + 30.0, y - 34.0), (x + 28.0, y + 4.0)], 0x05070b, 1.0) }
+            a.ridge(880.0, 24.0, 1.0, 0x07090d, 1.0)
+        }
+        .Leaf => {
+            a.glow(cx, 600.0, 760.0, 0xffd08a, 0.75)
+            a.disc(cx - 250.0, 560.0, 84.0, 0xfff0cf, 1.0)
+            a.ridge(560.0, 90.0, 0.6, mix(lo, hi, 0.4), 1.0)
+            a.poly([(cx - 60.0, 700.0), (cx + 10.0, 440.0), (cx + 90.0, 408.0), (cx + 420.0, 396.0), (cx + 520.0, 430.0), (cx + 600.0, 700.0)], mix(lo, hi, 0.62), 1.0)
+            for k in 0..4u64 { let x = cx + 110.0 + k.to_f64() * 108.0; a.oval(x, 500.0, 38.0, 58.0, mix(lo, hi, 0.5), 1.0); a.line([(x - 18.0, 488.0), (x - 5.0, 492.0)], 5.0, hi, 0.7); a.line([(x + 6.0, 492.0), (x + 19.0, 488.0)], 5.0, hi, 0.7); a.line([(x - 9.0, 530.0), (x + 10.0, 530.0)], 4.0, hi, 0.6) }
+            a.ridge(690.0, 26.0, 2.0, 0x4a3344, 1.0)
+            let x = 0.0f64
+            while x < a.w { let w = a.d.of(60.0, 120.0); let y = a.d.of(720.0, 800.0); a.rect(x, y, w * 0.8, 300.0, 0x34232f, 1.0); a.poly([(x - 10.0, y), (x + w * 0.4, y - 34.0), (x + w * 0.8 + 10.0, y)], if a.d.roll() < 0.4 { 0x7a3b2c } else { 0x4a2d33 }, 1.0); if a.d.roll() < 0.6 { a.rect(x + w * 0.3, y + 22.0, 13.0, 15.0, 0xffcf7a, 0.9) }; x += w }
+            a.petals(34, 0x9fc26a, 13.0)
+        }
+        .Sea => {
+            let isle = t.id == "whale"
+            a.glow(cx + 260.0, 300.0, 460.0, 0xfffbe6, 0.95)
+            a.cloud(cx - 420.0, 330.0, 330.0, 0xffffff, 0.75)
+            a.cloud(cx + 480.0, 430.0, 420.0, 0xffffff, 0.8)
+            a.cloud(cx - 40.0, 500.0, 300.0, 0xffffff, 0.6)
+            let sea = mix(hi, 0x0e6fa4, 0.55)
+            if isle { a.poly([(cx - 460.0, 640.0), (cx - 420.0, 540.0), (cx - 300.0, 470.0), (cx - 120.0, 450.0), (cx + 60.0, 500.0), (cx + 200.0, 570.0), (cx + 300.0, 560.0), (cx + 380.0, 480.0), (cx + 400.0, 560.0), (cx + 350.0, 640.0)], 0x5d9a4a, 1.0); a.poly([(cx - 460.0, 640.0), (cx - 420.0, 580.0), (cx - 180.0, 560.0), (cx + 60.0, 600.0), (cx + 350.0, 640.0)], 0x3f7a3a, 1.0); for k in 0..9u64 { let x = cx - 380.0 + k.to_f64() * 52.0; a.disc(x, 520.0 + (k % 3).to_f64() * 14.0, 26.0, 0x76b358, 1.0) }; a.birds(9, cx + 80.0, 330.0, 260.0, 16.0, 0x3a5a66) }
+            a.fall(630.0, 1000.0, sea, 1.0, mix(sea, 0x062a44, 0.55), 1.0)
+            a.water(640.0, 0xffffff, 40, cx + 200.0, 640.0)
+            if !isle { a.ship(cx - 120.0, 690.0, 1.35, 0x5a2f1c, 0xfffaf0); a.disc(cx - 90.0, 530.0, 22.0, 0xc22f26, 1.0) }
+            for k in 0..6u64 { let y = 760.0 + k.to_f64() * 44.0; let l: Vec<leaf.P2> = []; let x = -20.0f64; while x < a.w + 30.0 { l.push(a.p(x, y + ((x + k.to_f64() * 90.0) / 74.0).sin() * (5.0 + k.to_f64() * 2.0))); x += 10.0 }; a.b.line(l, (1.5 + k.to_f64()) * a.u, 0xffffff, 0.26) }
+        }
+        .Wall => {
+            a.glow(cx + 300.0, 420.0, 720.0, 0xffd9a0, 0.7)
+            a.cloud(cx - 420.0, 300.0, 420.0, 0xf7c79a, 0.5)
+            a.cloud(cx + 520.0, 250.0, 360.0, 0xf7c79a, 0.45)
+            let l: Vec<leaf.P2> = [a.p(-10.0, 1000.0)]
+            for k in 0..=20u64 { let q = k.to_f64() / 20.0; l.push(a.p(q * a.w, 470.0 - (q * 3.1416).sin() * 44.0)) }
+            l.push(a.p(a.w + 10.0, 1000.0))
+            a.b.poly(l, 0x8a6f58, 1.0)
+            for k in 0..12u64 { let y = 520.0 + k.to_f64() * 40.0; a.line([(0.0, y), (cx, y - 34.0), (a.w, y)], 1.6, 0x5e4a3c, 0.55) }
+            a.rect(cx - 90.0, 610.0, 180.0, 400.0, 0x5e4a3c, 1.0)
+            a.disc(cx, 610.0, 90.0, 0x5e4a3c, 1.0)
+            a.rect(cx - 62.0, 640.0, 124.0, 400.0, 0x2f2620, 1.0)
+            a.disc(cx, 640.0, 62.0, 0x2f2620, 1.0)
+            for s in [-1.0f64, 1.0f64] { a.rect(cx + s * 260.0 - 36.0, 440.0, 72.0, 600.0, 0x755d49, 1.0); a.rect(cx + s * 260.0 - 46.0, 426.0, 92.0, 24.0, 0x5e4a3c, 1.0) }
+            for _ in 0..9u64 { let x = a.d.of(cx - 160.0, cx + 160.0); a.glow(x, a.d.of(330.0, 470.0), a.d.of(60.0, 130.0), 0xfff2e2, 0.32) }
+            a.town(900.0, 20.0, 90.0, 0x231c17, 0xffc877, 0.08)
+            a.birds(12, cx - 260.0, 230.0, 300.0, 14.0, 0x2c231d)
+        }
+        .City => {
+            a.stars(60, 300.0, 0xe9d8ff)
+            a.glow(cx, 620.0, 760.0, 0xb05cff, 0.55)
+            a.town(690.0, 90.0, 360.0, 0x241640, 0xc49bff, 0.12)
+            a.fall(480.0, 860.0, 0x7a3bb0, 0.0, 0x7a3bb0, 0.35)
+            a.town(790.0, 60.0, 330.0, 0x140c26, 0xffb0c8, 0.2)
+            a.disc(cx, 330.0, 92.0, 0x06030c, 1.0)
+            a.ring(cx, 330.0, 95.0, 5.0, 0xd6b8ff, 1.0)
+            a.glow(cx, 330.0, 280.0, 0x9c7bff, 0.55)
+            a.disc(cx, 330.0, 90.0, 0x06030c, 1.0)
+            a.poly([(0.0, 1000.0), (0.0, 930.0), (cx - 200.0, 850.0), (cx + 200.0, 850.0), (a.w, 930.0), (a.w, 1000.0)], 0x0b0714, 1.0)
+            for k in 0..11u64 { let x = (k.to_f64() - 5.0); a.poly([(cx + x * 34.0 - 9.0, 862.0), (cx + x * 34.0 + 9.0, 862.0), (cx + x * 150.0 + 40.0, 1000.0), (cx + x * 150.0 - 40.0, 1000.0)], 0xd9c9f4, 0.42) }
+        }
+        .Circle => {
+            a.glow(cx, 460.0, 640.0, 0xf0a030, 0.42)
+            let g: u32 = 0xf6c65c
+            for (r, w) in [(300.0f64, 5.0f64), (282.0f64, 2.0f64), (196.0f64, 3.0f64), (92.0f64, 3.0f64)] { a.ring(cx, 460.0, r, w, g, 0.95) }
+            for off in [0.0f64, 1.0471975512f64] { let l: Vec<leaf.P2> = []; for k in 0..4u64 { let q = off - 1.5707963 + k.to_f64() * 2.0943951; l.push(a.p(cx + q.cos() * 282.0, 460.0 + q.sin() * 282.0)) }; a.b.line(l, 3.0 * a.u, g, 0.9) }
+            for k in 0..6u64 { let q = k.to_f64() * 1.0471975512 - 1.5707963; let (x, y): (f64, f64) = (cx + q.cos() * 238.0, 460.0 + q.sin() * 238.0); a.disc(x, y, 34.0, mix(hi, lo, 0.6), 1.0); a.ring(x, y, 34.0, 2.6, g, 0.95); a.ring(x, y, 14.0, 2.0, g, 0.7) }
+            for k in 0..48u64 { let q = k.to_f64() / 48.0 * 6.2831853; let r: f64 = if k % 4 == 0 { 334.0 } else { 318.0 }; a.line([(cx + q.cos() * 306.0, 460.0 + q.sin() * 306.0), (cx + q.cos() * r, 460.0 + q.sin() * r)], 2.0, g, 0.7) }
+            a.ridge(820.0, 30.0, 1.2, 0x1a0b0c, 1.0)
+            a.town(910.0, 20.0, 110.0, 0x0f0708, 0xffc45a, 0.12)
+            for _ in 0..60u64 { a.disc(a.d.of(cx - 420.0, cx + 420.0), a.d.of(180.0, 900.0), a.d.of(1.0, 3.4), 0xffd980, a.d.of(0.3, 0.9)) }
+        }
+        .Moon => {
+            let town = t.id == "koriko"
+            a.stars(190, 720.0, 0xfff4e6)
+            let (mx, my, mr): (f64, f64, f64) = if town { (cx + 210.0, 300.0, 128.0) } else { (cx, 380.0, 190.0) }
+            a.glow(mx, my, mr * 3.4, 0xfff0c8, 0.55)
+            a.disc(mx, my, mr, 0xfff3d4, 1.0)
+            for (x, y, r) in [(-0.35f64, -0.2f64, 0.2f64), (0.3f64, 0.25f64, 0.26f64), (0.1f64, -0.45f64, 0.13f64), (-0.2f64, 0.45f64, 0.15f64)] { a.disc(mx + x * mr, my + y * mr, r * mr, 0xead9ae, 0.5) }
+            if town {
+                // She flies past it, on a broom, with somebody small behind her.
+                let (x, y): (f64, f64) = (mx - 20.0, my + 24.0)
+                a.line([(x - 74.0, y + 22.0), (x + 70.0, y - 14.0)], 5.0, 0x1a1626, 1.0)
+                a.poly([(x - 70.0, y + 14.0), (x - 120.0, y + 20.0), (x - 116.0, y + 46.0), (x - 66.0, y + 28.0)], 0x1a1626, 1.0)
+                a.poly([(x - 30.0, y + 24.0), (x - 6.0, y - 40.0), (x + 14.0, y - 42.0), (x + 26.0, y + 8.0)], 0x1a1626, 1.0)
+                a.disc(x + 6.0, y - 54.0, 15.0, 0x1a1626, 1.0)
+                a.poly([(x + 4.0, y - 66.0), (x - 18.0, y - 84.0), (x - 16.0, y - 58.0)], 0xe5484a, 1.0)
+                a.poly([(x + 4.0, y - 66.0), (x + 24.0, y - 86.0), (x + 24.0, y - 60.0)], 0xe5484a, 1.0)
+                a.fall(690.0, 1000.0, 0x24365e, 1.0, 0x101a34, 1.0)
+                a.water(700.0, 0xffe9b8, 22, mx, 330.0)
+                a.town(850.0, 30.0, 130.0, 0x17203a, 0xffd27a, 0.22)
+                a.rect(cx - 330.0, 560.0, 74.0, 440.0, 0x121a30, 1.0)
+                a.poly([(cx - 344.0, 560.0), (cx - 293.0, 440.0), (cx - 242.0, 560.0)], 0x121a30, 1.0)
+                a.disc(cx - 293.0, 610.0, 24.0, 0xffe4a0, 1.0)
+                a.line([(cx - 293.0, 610.0), (cx - 293.0, 594.0)], 3.0, 0x121a30, 1.0)
+                a.line([(cx - 293.0, 610.0), (cx - 281.0, 615.0)], 3.0, 0x121a30, 1.0)
+            } else {
+                let c: u32 = 0x3a2a66
+                for (x, w, h) in [(-250.0f64, 54.0f64, 230.0f64), (-150.0f64, 66.0f64, 330.0f64), (-40.0f64, 80.0f64, 430.0f64), (70.0f64, 66.0f64, 350.0f64), (180.0f64, 54.0f64, 240.0f64)] { a.rect(cx + x, 860.0 - h, w, h + 150.0, c, 1.0); a.poly([(cx + x - 8.0, 860.0 - h), (cx + x + w * 0.5, 860.0 - h - 110.0), (cx + x + w + 8.0, 860.0 - h)], 0x2c1f52, 1.0); a.disc(cx + x + w * 0.5, 860.0 - h - 116.0, 6.0, 0xffe08a, 1.0); a.rect(cx + x + w * 0.5 - 6.0, 900.0 - h, 12.0, 26.0, 0xffe3a0, 0.95) }
+                a.cloud(cx - 420.0, 870.0, 620.0, 0xc79ad8, 0.7)
+                a.cloud(cx + 440.0, 880.0, 660.0, 0xc79ad8, 0.7)
+                a.cloud(cx, 940.0, 900.0, 0xe8bfe6, 0.85)
+                a.petals(26, 0xffd0e6, 9.0)
+            }
+        }
+        .Meadow => {
+            a.cloud(cx - 380.0, 300.0, 460.0, 0xffffff, 0.75)
+            a.cloud(cx + 460.0, 240.0, 380.0, 0xffffff, 0.7)
+            a.ridge(560.0, 80.0, 0.8, 0x9cc4bc, 1.0)
+            a.ridge(640.0, 60.0, 0.6, 0x74a893, 1.0)
+            for (x, y, s) in [(cx - 330.0f64, 600.0f64, 1.0f64), (cx - 180.0f64, 640.0f64, 0.7f64), (cx + 360.0f64, 620.0f64, 0.9f64)] {
+                a.poly([(x - 22.0 * s, y + 90.0 * s), (x - 12.0 * s, y - 60.0 * s), (x + 12.0 * s, y - 60.0 * s), (x + 22.0 * s, y + 90.0 * s)], 0xe9dfc4, 1.0)
+                a.disc(x, y - 62.0 * s, 15.0 * s, 0xa4603a, 1.0)
+                for k in 0..4u64 { let q = 0.5 + k.to_f64() * 1.5707963; a.line([(x, y - 62.0 * s), (x + q.cos() * 84.0 * s, y - 62.0 * s + q.sin() * 84.0 * s)], 8.0 * s, 0xf7f1df, 1.0) }
+            }
+            a.poly([(cx + 40.0, 330.0), (cx - 110.0, 286.0), (cx - 60.0, 300.0), (cx + 40.0, 306.0), (cx + 150.0, 268.0), (cx + 200.0, 262.0)], 0xffffff, 1.0)
+            a.line([(cx + 38.0, 306.0), (cx + 50.0, 336.0)], 6.0, 0x2f6fa8, 1.0)
+            a.ridge(760.0, 40.0, 0.5, 0x5b9468, 1.0)
+            a.ridge(860.0, 30.0, 0.5, 0xd9b04a, 1.0)
+            for _ in 0..420u64 { let x = a.d.of(0.0, a.w); let y = a.d.of(850.0, 1000.0); let s = a.d.of(18.0, 46.0); a.line([(x, y), (x + s * 0.35, y - s)], 2.2, if a.d.roll() < 0.6 { 0xf2cf6a } else { 0xb98a2c }, 0.8) }
+        }
+        .Castle => {
+            a.glow(cx + 380.0, 360.0, 520.0, 0xfff4dc, 0.8)
+            a.cloud(cx - 440.0, 360.0, 520.0, 0xffffff, 0.8)
+            a.cloud(cx + 420.0, 300.0, 440.0, 0xffffff, 0.75)
+            a.ridge(620.0, 110.0, 0.8, 0xa8bcd8, 1.0)
+            a.ridge(700.0, 60.0, 0.6, 0x9cc08e, 1.0)
+            let (c, d, x, y): (u32, u32, f64, f64) = (0x4a4450, 0x6b5f66, cx - 40.0, 560.0)
+            for (lx, k) in [(-120.0f64, -1.0f64), (-40.0f64, -0.4f64), (50.0f64, 0.5f64), (130.0f64, 1.0f64)] { a.line([(x + lx, y + 90.0), (x + lx + k * 34.0, y + 160.0), (x + lx + k * 14.0, y + 238.0)], 13.0, c, 1.0); a.line([(x + lx + k * 14.0 - 22.0, y + 240.0), (x + lx + k * 14.0 + 24.0, y + 240.0)], 11.0, c, 1.0) }
+            a.oval(x, y + 30.0, 210.0, 96.0, c, 1.0)
+            for (bx, by, w, h, q) in [(-150.0f64, -90.0f64, 110.0f64, 130.0f64, d), (-40.0f64, -170.0f64, 120.0f64, 190.0f64, 0x5a5560u32), (80.0f64, -110.0f64, 90.0f64, 140.0f64, d), (-100.0f64, -30.0f64, 230.0f64, 90.0f64, 0x7c6a62u32)] { a.rect(x + bx, y + by, w, h, q, 1.0); a.poly([(x + bx - 12.0, y + by), (x + bx + w * 0.5, y + by - 52.0), (x + bx + w + 12.0, y + by)], 0x8c4a44, 1.0); a.rect(x + bx + w * 0.4, y + by + 26.0, 17.0, 22.0, 0xffdf9a, 1.0) }
+            for (bx, by) in [(-120.0f64, -190.0f64), (60.0f64, -240.0f64), (120.0f64, -190.0f64)] { a.rect(x + bx, y + by, 17.0, 110.0, c, 1.0); for k in 0..4u64 { let q = k.to_f64(); a.disc(x + bx + 12.0 - q * 26.0, y + by - 14.0 - q * 24.0, 14.0 + q * 8.0, 0xf6f2f4, 0.6 - q * 0.12) } }
+            a.oval(x + 170.0, y + 40.0, 44.0, 30.0, d, 1.0)
+            a.disc(x + 178.0, y + 28.0, 8.0, 0xfff0b8, 1.0)
+            a.ridge(830.0, 40.0, 0.5, 0x7fae6c, 1.0)
+            for _ in 0..260u64 { let q = a.d.roll(); a.disc(a.d.of(0.0, a.w), a.d.of(850.0, 1000.0), a.d.of(2.5, 6.0), if q < 0.4 { 0xffffff } else if q < 0.7 { 0xf08aa8 } else { 0xa078d8 }, 0.9) }
+        }
+        .Isle => {
+            a.glow(cx, 300.0, 620.0, 0xffffff, 0.6)
+            for (x, y, s) in [(cx - 520.0f64, 420.0f64, 420.0f64), (cx + 520.0f64, 330.0f64, 480.0f64), (cx - 300.0f64, 220.0f64, 240.0f64)] { a.cloud(x, y, s, 0xffffff, 0.8) }
+            let y: f64 = 500.0
+            a.poly([(cx - 250.0, y), (cx - 190.0, y + 90.0), (cx - 90.0, y + 150.0), (cx - 30.0, y + 250.0), (cx + 40.0, y + 170.0), (cx + 150.0, y + 110.0), (cx + 250.0, y)], 0x7a6a58, 1.0)
+            a.poly([(cx - 190.0, y + 60.0), (cx - 90.0, y + 120.0), (cx - 30.0, y + 210.0), (cx - 10.0, y + 60.0)], 0x5e5044, 0.7)
+            a.glow(cx, y + 190.0, 100.0, 0x7af0ff, 0.9)
+            a.oval(cx, y, 254.0, 34.0, 0x8fbf5e, 1.0)
+            for (w, h, by) in [(330.0f64, 54.0f64, 0.0f64), (250.0f64, 54.0f64, -54.0f64), (180.0f64, 50.0f64, -104.0f64)] { a.rect(cx - w * 0.5, y + by - h, w, h, 0xe6dcc6, 1.0); let k = 0.0f64; while k < w - 20.0 { a.rect(cx - w * 0.5 + k + 10.0, y + by - h + 14.0, 12.0, h - 14.0, 0xb8a88c, 1.0); k += 30.0 } }
+            a.line([(cx, y - 150.0), (cx, y - 230.0)], 26.0, 0x6a5038, 1.0)
+            for (dx, dy, r) in [(-90.0f64, -250.0f64, 74.0f64), (0.0f64, -310.0f64, 96.0f64), (92.0f64, -256.0f64, 78.0f64), (-30.0f64, -236.0f64, 70.0f64), (44.0f64, -232.0f64, 66.0f64)] { a.disc(cx + dx, y + dy, r, 0x4f9a4c, 1.0); a.disc(cx + dx - r * 0.2, y + dy - r * 0.24, r * 0.66, 0x74ba5e, 0.7) }
+            a.cloud(cx - 160.0, 1010.0, 620.0, 0xffffff, 0.55)
+            a.cloud(cx + 520.0, 1000.0, 600.0, 0xffffff, 0.7)
+            a.cloud(cx - 700.0, 980.0, 560.0, 0xffffff, 0.75)
+            a.birds(8, cx + 340.0, 430.0, 130.0, 12.0, 0x4f7684)
+        }
+        .Grid => {
+            let wires = t.id == "wired"
+            a.glow(cx, 640.0, 760.0, ac, 0.32)
+            if wires {
+                a.town(840.0, 60.0, 210.0, 0x1c1220, 0xf0a8b8, 0.07)
+                for (x, h) in [(cx - 430.0f64, 640.0f64), (cx + 60.0f64, 720.0f64), (cx + 560.0f64, 600.0f64)] { a.rect(x - 8.0, 1000.0 - h, 16.0, h, 0x0b070e, 1.0); for k in 0..3u64 { a.rect(x - 78.0 + k.to_f64() * 10.0, 1030.0 - h + k.to_f64() * 44.0, 156.0 - k.to_f64() * 20.0, 9.0, 0x0b070e, 1.0) } }
+                for k in 0..9u64 { let l: Vec<leaf.P2> = []; for q in 0..=40u64 { let v = q.to_f64() / 40.0; l.push(a.p(v * a.w, 230.0 + k.to_f64() * 34.0 + ((v * 3.0 - (v * 3.0).floor()) * 3.1416).sin() * (44.0 + k.to_f64() * 6.0) + v * (k.to_f64() * 9.0 - 30.0))) }; a.b.line(l, 3.0 * a.u, 0x0b070e, 0.95) }
+                a.disc(cx + 330.0, 300.0, 70.0, 0xf5c3cc, 0.9)
+                a.glow(cx + 330.0, 300.0, 240.0, 0xf5a8b8, 0.4)
+            } else {
+                a.town(700.0, 120.0, 430.0, 0x0a2a30, 0x52e0b8, 0.1)
+                a.town(780.0, 60.0, 260.0, 0x061a1e, 0xffa45c, 0.09)
+                a.fall(560.0, 800.0, 0x14606a, 0.0, 0x2a9a98, 0.4)
+                a.fall(800.0, 1000.0, 0x04090c, 1.0, 0x08191d, 1.0)
+                for k in 0..34u64 { let x = (k.to_f64() - 17.0) * 200.0; a.line([(cx + x * 0.22, 800.0), (cx + x, 1000.0)], 1.8, ac, 0.55) }
+                for k in 0..8u64 { let y = 800.0 + (k * k).to_f64() * 4.0; a.line([(0.0, y), (a.w, y)], 1.8, ac, 0.55) }
+                a.ring(cx, 380.0, 170.0, 2.5, ac, 0.8)
+                a.ring(cx, 380.0, 132.0, 1.6, ac, 0.5)
+                a.line([(cx - 230.0, 380.0), (cx - 60.0, 380.0)], 2.0, ac, 0.8)
+                a.line([(cx + 60.0, 380.0), (cx + 230.0, 380.0)], 2.0, ac, 0.8)
+                for _ in 0..90u64 { let x = a.d.of(0.0, a.w); let y = a.d.of(0.0, 760.0); a.line([(x, y), (x, y + a.d.of(8.0, 40.0))], 1.6, ac, a.d.of(0.08, 0.4)) }
+            }
+        }
+        .Wood => {
+            a.glow(cx, 460.0, 700.0, 0x8fe0b0, 0.4)
+            for lay in 0..4u64 {
+                let k = lay.to_f64()
+                let c = mix(mix(lo, 0x9fd8b8, 0.2), 0x050c0a, 0.3 + k * 0.22)
+                let x = a.d.of(-40.0, 40.0)
+                while x < a.w + 60.0 { let w = (14.0 + k * 17.0) * a.d.of(0.6, 1.5); let lean = a.d.of(-30.0, 30.0); a.poly([(x, 1000.0), (x + w * 0.18 + lean, -10.0), (x + w * 0.82 + lean, -10.0), (x + w, 1000.0)], c, 1.0); if a.d.roll() < 0.7 { let y = a.d.of(80.0, 420.0); let s: f64 = if a.d.roll() < 0.5 { -1.0 } else { 1.0 }; a.line([(x + w * 0.5 + lean * 0.6, y + 90.0), (x + w * 0.5 + s * 90.0, y + 20.0), (x + w * 0.5 + s * 170.0, y - 40.0)], 4.0 + k * 3.0, c, 1.0) }; x += a.d.of(90.0, 190.0) + k * 34.0 }
+                a.fall(500.0, 1000.0, 0x8fe0b0, 0.0, 0x4a8a6c, 0.2 - k * 0.04)
+            }
+            a.ridge(930.0, 24.0, 1.0, 0x040a08, 1.0)
+            for _ in 0..70u64 { let x = a.d.of(0.0, a.w); let y = a.d.of(260.0, 960.0); let r = a.d.of(2.0, 6.5); a.glow(x, y, r * 7.0, 0xd8ffb0, 0.6); a.disc(x, y, r, 0xf4ffe0, 0.95) }
+        }
+        .Court => {
+            a.glow(cx, 200.0, 700.0, 0xffd9b0, 0.5)
+            for k in 0..5u64 { let x = cx + (k.to_f64() - 2.0) * 260.0; a.oval(x, 90.0, 70.0, 12.0, 0xfff3e0, 0.95); a.glow(x, 90.0, 200.0, 0xffe0b8, 0.5) }
+            a.poly([(0.0, 1000.0), (cx - 420.0, 640.0), (cx + 420.0, 640.0), (a.w, 1000.0)], 0xc8742c, 1.0)
+            a.fall(640.0, 1000.0, 0xe89a4c, 0.6, 0x7a3c12, 0.6)
+            a.line([(cx - 420.0, 644.0), (cx + 420.0, 644.0)], 5.0, 0xfff1dc, 0.9)
+            a.line([(cx - 420.0, 640.0), (0.0, 1000.0)], 7.0, 0xfff1dc, 0.9)
+            a.line([(cx + 420.0, 640.0), (a.w, 1000.0)], 7.0, 0xfff1dc, 0.9)
+            a.line([(cx - 570.0, 770.0), (cx + 570.0, 770.0)], 6.0, 0xfff1dc, 0.8)
+            for s in [-1.0f64, 1.0f64] { a.rect(cx + s * 500.0 - 6.0, 380.0, 12.0, 400.0, 0x1a1a1e, 1.0) }
+            a.rect(cx - 500.0, 390.0, 1000.0, 10.0, 0xffffff, 0.95)
+            for k in 0..=50u64 { a.line([(cx - 500.0 + k.to_f64() * 20.0, 400.0), (cx - 500.0 + k.to_f64() * 20.0, 520.0)], 1.4, 0xffffff, 0.45) }
+            for k in 0..=6u64 { a.line([(cx - 500.0, 400.0 + k.to_f64() * 20.0), (cx + 500.0, 400.0 + k.to_f64() * 20.0)], 1.4, 0xffffff, 0.45) }
+            let (x, y): (f64, f64) = (cx + 150.0, 268.0)
+            a.disc(x, y, 58.0, 0xf6f2ea, 1.0)
+            a.line([(x - 50.0, y - 26.0), (x - 8.0, y - 8.0), (x + 44.0, y - 38.0)], 5.0, 0x2f6fc0, 1.0)
+            a.line([(x - 8.0, y - 8.0), (x + 2.0, y + 56.0)], 5.0, 0xd8472e, 1.0)
+            for (px, py, s) in [(cx - 260.0f64, 300.0f64, 1.0f64), (cx - 400.0f64, 190.0f64, 0.7f64), (cx + 420.0f64, 330.0f64, 0.6f64)] { a.poly([(px, py), (px - 110.0 * s, py - 50.0 * s), (px - 80.0 * s, py - 6.0 * s), (px - 20.0 * s, py + 20.0 * s)], 0x0b0b0d, 1.0); a.poly([(px, py), (px + 90.0 * s, py - 74.0 * s), (px + 78.0 * s, py - 16.0 * s), (px + 20.0 * s, py + 18.0 * s)], 0x0b0b0d, 1.0); a.poly([(px - 24.0 * s, py - 4.0 * s), (px + 34.0 * s, py - 14.0 * s), (px + 52.0 * s, py + 2.0 * s), (px - 6.0 * s, py + 46.0 * s)], 0x0b0b0d, 1.0) }
+        }
+        .Petals => {
+            a.glow(cx - 200.0, 330.0, 600.0, 0xffffff, 0.6)
+            a.ridge(690.0, 50.0, 0.6, 0xf0c6d2, 1.0)
+            a.fall(720.0, 1000.0, 0xbcd8ee, 1.0, 0x8fb4dc, 1.0)
+            a.water(740.0, 0xffffff, 30, cx, 900.0)
+            for s in [-1.0f64, 1.0f64] {
+                let x: f64 = if s < 0.0 { -30.0 } else { a.w + 30.0 }
+                a.line([(x, 1000.0), (x - s * 60.0, 620.0), (x - s * 30.0, 300.0), (x - s * 160.0, 120.0)], 58.0, 0x6a4a50, 1.0)
+                a.line([(x - s * 50.0, 520.0), (x - s * 260.0, 330.0), (x - s * 430.0, 300.0)], 22.0, 0x6a4a50, 1.0)
+                a.line([(x - s * 40.0, 300.0), (x - s * 320.0, 130.0), (x - s * 560.0, 120.0)], 18.0, 0x6a4a50, 1.0)
+                for _ in 0..90u64 { let q = a.d.of(0.0, 620.0); let y = 60.0 + a.d.of(0.0, 340.0) * (1.0 - q / 900.0); a.disc(x - s * q, y, a.d.of(22.0, 58.0), if a.d.roll() < 0.5 { 0xf9bccf } else { 0xfdd7e2 }, 0.72) }
+            }
+            a.petals(120, 0xf59ab8, 9.0)
+        }
+        .Pagoda => {
+            a.glow(cx, 560.0, 720.0, 0xffc08a, 0.6)
+            a.disc(cx - 300.0, 280.0, 74.0, 0xffeccc, 0.95)
+            a.ridge(640.0, 90.0, 0.8, mix(lo, hi, 0.55), 1.0)
+            let (c, r): (u32, u32) = (0x3a1c1a, 0x16302a)
+            for k in 0..5u64 { let q = k.to_f64(); let y = 820.0 - q * 112.0; let w = 330.0 - q * 44.0; a.rect(cx + 120.0 - w * 0.36, y - 74.0, w * 0.72, 90.0, 0xa8402e, 1.0); for n in 0..4u64 { a.rect(cx + 120.0 - w * 0.29 + n.to_f64() * w * 0.165, y - 56.0, w * 0.09, 56.0, 0xffcf86, 0.92) }; a.poly([(cx + 120.0 - w * 0.68, y - 66.0), (cx + 120.0 - w * 0.6, y - 82.0), (cx + 120.0 - w * 0.3, y - 118.0), (cx + 120.0 + w * 0.3, y - 118.0), (cx + 120.0 + w * 0.6, y - 82.0), (cx + 120.0 + w * 0.68, y - 66.0), (cx + 120.0 + w * 0.4, y - 74.0), (cx + 120.0 - w * 0.4, y - 74.0)], r, 1.0) }
+            a.line([(cx + 120.0, 262.0), (cx + 120.0, 172.0)], 7.0, c, 1.0)
+            a.disc(cx + 120.0, 214.0, 12.0, 0xe0b050, 1.0)
+            a.poly([(0.0, 1000.0), (0.0, 850.0), (a.w, 850.0), (a.w, 1000.0)], 0x0c1814, 1.0)
+            a.poly([(0.0, 850.0), (0.0, 824.0), (a.w, 824.0), (a.w, 850.0)], r, 1.0)
+            for k in 0..9u64 { let x = 40.0 + k.to_f64() * a.w / 8.6; let y = 420.0 + ((k * 37) % 5).to_f64() * 50.0; a.glow(x, y, 100.0, 0xff9a5a, 0.55); a.oval(x, y, 19.0, 25.0, 0xf4703c, 1.0); a.line([(x, y - 25.0), (x, y - 44.0)], 2.0, c, 1.0); a.line([(x, y + 25.0), (x, y + 46.0)], 3.0, 0xffd08a, 1.0) }
+        }
+        .Slime => {
+            a.stars(120, 560.0, 0xdff0ff)
+            a.glow(cx, 600.0, 800.0, 0x7fd0ff, 0.55)
+            a.ridge(600.0, 120.0, 1.2, 0x24507e, 1.0)
+            for (x, h) in [(cx - 460.0f64, 200.0f64), (cx - 400.0f64, 270.0f64), (cx - 340.0f64, 180.0f64), (cx + 380.0f64, 230.0f64), (cx + 440.0f64, 160.0f64)] { a.rect(x, 700.0 - h, 44.0, h + 100.0, 0x1b3a60, 1.0); a.poly([(x - 8.0, 700.0 - h), (x + 22.0, 640.0 - h), (x + 52.0, 700.0 - h)], 0x173152, 1.0); a.rect(x + 17.0, 730.0 - h, 10.0, 16.0, 0xffd982, 1.0) }
+            a.ridge(760.0, 40.0, 0.7, 0x173f52, 1.0)
+            a.ridge(860.0, 26.0, 0.7, 0x0f2c3c, 1.0)
+            let l: Vec<leaf.P2> = []
+            for k in 0..=60u64 { let q = k.to_f64() / 60.0 * 6.2831853; let s = q.sin(); let r: f64 = if s > 0.0 { 1.0 } else { 1.0 - s * s * 0.06 }; l.push(a.p(cx + q.cos() * 190.0 * r * (1.0 + (if s > 0.0 { s * 0.1 } else { 0.0 })), 740.0 + s * (if s > 0.0 { 96.0 } else { 172.0 }))) }
+            a.oval(cx, 842.0, 230.0, 22.0, 0x061a28, 0.6)
+            a.b.poly(l, 0x64bdf2, 1.0)
+            a.glow(cx - 50.0, 660.0, 170.0, 0xe2f6ff, 0.75)
+            a.oval(cx - 84.0, 640.0, 34.0, 18.0, 0xffffff, 0.85)
+            for s in [-1.0f64, 1.0f64] { a.line([(cx + s * 72.0 - 24.0, 738.0), (cx + s * 72.0 + 24.0, 738.0)], 8.0, 0x18405e, 1.0) }
+            a.line([(cx - 16.0, 776.0), (cx, 781.0), (cx + 16.0, 776.0)], 6.0, 0x18405e, 1.0)
+        }
+        .Dunes => {
+            a.stars(40, 260.0, 0xd8ccc0)
+            a.glow(cx - 200.0, 420.0, 560.0, 0xd8b890, 0.35)
+            a.disc(cx - 200.0, 400.0, 120.0, 0xcbb79a, 0.5)
+            a.ridge(620.0, 110.0, 1.6, 0x3a302a, 1.0)
+            for (x, y, s) in [(cx + 300.0f64, 690.0f64, 1.0f64), (cx - 470.0f64, 720.0f64, 0.7f64)] { for k in 0..6u64 { let q = k.to_f64(); a.line([(x + q * 44.0 * s, y), (x + (q * 44.0 + 24.0) * s, y - (170.0 - q * 13.0) * s), (x + (q * 44.0 + 88.0) * s, y - (220.0 - q * 17.0) * s)], 13.0 * s, 0x8c8072, 1.0) } }
+            a.ridge(740.0, 70.0, 0.8, 0x2a221e, 1.0)
+            a.ridge(860.0, 50.0, 0.8, 0x171312, 1.0)
+            a.glow(cx, 800.0, 150.0, 0xe8433a, 0.45)
+            a.disc(cx - 13.0, 806.0, 30.0, 0xc8241f, 1.0)
+            a.disc(cx + 13.0, 806.0, 30.0, 0xc8241f, 1.0)
+            a.oval(cx, 818.0, 32.0, 24.0, 0xb01c1a, 1.0)
+            a.oval(cx - 20.0, 796.0, 9.0, 6.0, 0xffb0a4, 0.8)
+            a.line([(cx, 782.0), (cx + 8.0, 756.0)], 5.0, 0x3a2a1c, 1.0)
+            for _ in 0..16u64 { let x = a.d.of(0.0, a.w); let y = a.d.of(60.0, 560.0); let s = a.d.of(8.0, 22.0); a.line([(x, y), (x + s, y + s * 0.4), (x + s * 2.0, y - s * 0.2)], 3.0, 0x0a0909, 0.9) }
+        }
+        .Snow => {
+            a.glow(cx + 320.0, 420.0, 640.0, 0xfff6e0, 0.8)
+            a.ridge(520.0, 160.0, 1.8, 0xc6d4dc, 1.0)
+            a.ridge(620.0, 90.0, 1.4, 0xa6bcc8, 1.0)
+            a.fall(690.0, 1000.0, 0x7fa0b2, 1.0, 0x4c7084, 1.0)
+            a.water(700.0, 0xffffff, 30, cx + 200.0, 700.0)
+            let (x, y): (f64, f64) = (cx - 90.0, 770.0)
+            a.poly([(x - 240.0, y - 70.0), (x - 214.0, y - 6.0), (x - 140.0, y + 34.0), (x + 150.0, y + 34.0), (x + 226.0, y - 14.0), (x + 262.0, y - 110.0), (x + 286.0, y - 116.0), (x + 268.0, y - 134.0), (x + 240.0, y - 116.0), (x + 204.0, y - 32.0), (x + 130.0, y - 4.0), (x - 130.0, y - 4.0), (x - 200.0, y - 30.0), (x - 222.0, y - 84.0)], 0x4a3224, 1.0)
+            a.line([(x, y), (x, y - 290.0)], 9.0, 0x4a3224, 1.0)
+            for k in 0..6u64 { a.rect(x - 120.0 + k.to_f64() * 40.0, y - 264.0, 40.0, 170.0, if k % 2 == 0 { 0xf4ece0 } else { 0xa8452c }, 1.0) }
+            for k in 0..7u64 { a.disc(x - 126.0 + k.to_f64() * 42.0, y + 2.0, 19.0, if k % 2 == 0 { 0xb0532c } else { 0xe8d8bc }, 1.0); a.disc(x - 126.0 + k.to_f64() * 42.0, y + 2.0, 5.0, 0x3a2a20, 1.0) }
+            for _ in 0..160u64 { a.disc(a.d.of(0.0, a.w), a.d.of(0.0, 1000.0), a.d.of(1.4, 4.6), 0xffffff, a.d.of(0.4, 0.95)) }
+        }
+        .Lamp => {
+            a.stars(110, 520.0, 0xe8f2ff)
+            a.ridge(700.0, 60.0, 0.8, 0x64798e, 1.0)
+            for lay in 0..3u64 { let k = lay.to_f64(); let x = a.d.of(-20.0, 30.0); while x < a.w + 60.0 { let far = (x - cx).abs(); if far > 90.0 + k * 90.0 { a.pine(x, 790.0 + k * 54.0, (250.0 + k * 130.0) * a.d.of(0.75, 1.2), mix(0x4a6076, 0x0a1219, 0.25 + k * 0.34)) }; x += a.d.of(60.0, 130.0) + k * 30.0 } }
+            a.ridge(850.0, 24.0, 0.6, 0xc9d8e6, 1.0)
+            a.ridge(920.0, 20.0, 0.6, 0xe6eef6, 1.0)
+            a.glow(cx, 470.0, 460.0, 0xffc864, 0.75)
+            a.oval(cx, 880.0, 200.0, 26.0, 0xffdf9c, 0.65)
+            a.line([(cx, 880.0), (cx, 510.0)], 11.0, 0x141a22, 1.0)
+            a.rect(cx - 20.0, 858.0, 40.0, 26.0, 0x141a22, 1.0)
+            a.line([(cx - 34.0, 560.0), (cx + 34.0, 560.0)], 7.0, 0x141a22, 1.0)
+            a.poly([(cx - 20.0, 512.0), (cx - 32.0, 430.0), (cx + 32.0, 430.0), (cx + 20.0, 512.0)], 0xfff0c0, 1.0)
+            a.poly([(cx - 40.0, 432.0), (cx, 392.0), (cx + 40.0, 432.0)], 0x141a22, 1.0)
+            for _ in 0..190u64 { a.disc(a.d.of(0.0, a.w), a.d.of(0.0, 1000.0), a.d.of(1.4, 4.4), 0xffffff, a.d.of(0.4, 0.95)) }
+        }
+        .Storm => {
+            a.glow(cx, 380.0, 640.0, 0xff3a3a, 0.6)
+            for k in 0..9u64 { let q = k.to_f64(); a.cloud(a.d.of(0.0, a.w), 120.0 + q * 34.0, a.d.of(420.0, 760.0), mix(0x3a0d16, 0x0c0a14, a.d.roll()), 0.72) }
+            for s in [-1.0f64, 0.4f64, 1.0f64] { let x = cx + s * 330.0; let l: Vec<leaf.P2> = [a.p(x, 200.0)]; let (px, py): (f64, f64) = (x, 200.0); for _ in 0..9u64 { px += a.d.of(-44.0, 44.0); py += a.d.of(36.0, 62.0); l.push(a.p(px, py)) }; a.b.line(l, 12.0 * a.u, 0xff5a5a, 0.3); a.b.line(l, 4.0 * a.u, 0xffd6d2, 0.95) }
+            let c: u32 = 0x07060c
+            a.ridge(800.0, 24.0, 0.8, 0x150a14, 1.0)
+            for (x, s) in [(cx - 380.0f64, 1.0f64), (cx + 330.0f64, 1.15f64)] { a.rect(x - 90.0 * s, 700.0, 180.0 * s, 300.0, c, 1.0); a.poly([(x - 116.0 * s, 706.0), (x - 30.0 * s, 706.0 - 104.0 * s), (x + 30.0 * s, 706.0 - 104.0 * s), (x + 116.0 * s, 706.0)], c, 1.0); a.rect(x + 34.0 * s, 706.0 - 134.0 * s, 24.0 * s, 70.0 * s, c, 1.0); a.rect(x - 50.0 * s, 742.0, 30.0 * s, 40.0, 0xffb86a, 0.9); a.rect(x + 24.0 * s, 742.0, 30.0 * s, 40.0, 0xffb86a, 0.45) }
+            a.ridge(880.0, 16.0, 1.0, c, 1.0)
+            for k in 0..3u64 { let x = cx - 120.0 + k.to_f64() * 110.0; let y: f64 = 852.0; a.ring(x - 24.0, y, 17.0, 3.4, 0x000000, 1.0); a.ring(x + 24.0, y, 17.0, 3.4, 0x000000, 1.0); a.line([(x - 24.0, y), (x - 4.0, y - 24.0), (x + 18.0, y - 24.0), (x + 24.0, y)], 3.4, 0x000000, 1.0); a.line([(x - 4.0, y - 26.0), (x + 4.0, y - 66.0)], 15.0, 0x000000, 1.0); a.disc(x + 6.0, y - 82.0, 11.0, 0x000000, 1.0); a.line([(x + 4.0, y - 60.0), (x + 20.0, y - 32.0)], 5.0, 0x000000, 1.0) }
+            for _ in 0..120u64 { a.disc(a.d.of(0.0, a.w), a.d.of(0.0, 1000.0), a.d.of(1.0, 3.6), 0xcfc4d0, a.d.of(0.2, 0.7)) }
+        }
+        .Stars => {
+            a.stars(260, 800.0, 0xf2f6ff)
+            for (x, s) in [(cx + 90.0f64, 0.62f64), (cx + 260.0f64, 1.0f64)] { a.glow(x, 210.0, 190.0 * s, 0xfff2b8, 0.9); a.poly([(x, 210.0 - 62.0 * s), (x + 9.0 * s, 210.0 - 9.0 * s), (x + 62.0 * s, 210.0), (x + 9.0 * s, 210.0 + 9.0 * s), (x, 210.0 + 62.0 * s), (x - 9.0 * s, 210.0 + 9.0 * s), (x - 62.0 * s, 210.0), (x - 9.0 * s, 210.0 - 9.0 * s)], 0xfffbe6, 1.0) }
+            a.glow(cx - 280.0, 560.0, 420.0, 0xbcd8ff, 0.4)
+            a.ship(cx - 200.0, 560.0, 1.1, 0x3a2a2a, 0xf0e8d8)
+            a.cloud(cx - 230.0, 640.0, 560.0, 0x86a8d6, 0.7)
+            a.cloud(cx + 430.0, 700.0, 520.0, 0x5f84b8, 0.7)
+            a.ridge(830.0, 70.0, 1.0, 0x16344e, 1.0)
+            a.ridge(900.0, 40.0, 1.6, 0x0c2032, 1.0)
+            for (x, y, s) in [(cx + 60.0f64, 430.0f64, 1.0f64), (cx + 170.0f64, 470.0f64, 0.72f64), (cx + 236.0f64, 408.0f64, 0.66f64)] { a.line([(x - 48.0 * s, y + 22.0 * s), (x - 8.0 * s, y), (x + 34.0 * s, y - 12.0 * s)], 14.0 * s, 0x0a1628, 1.0); a.disc(x + 44.0 * s, y - 20.0 * s, 11.0 * s, 0x0a1628, 1.0); a.line([(x + 14.0 * s, y - 6.0 * s), (x + 50.0 * s, y + 22.0 * s)], 6.0 * s, 0x0a1628, 1.0) }
+            a.glow(cx - 20.0, 470.0, 60.0, 0xffe68a, 1.0)
+            for k in 0..12u64 { a.disc(cx - 30.0 - k.to_f64() * 15.0, 474.0 + (k % 3).to_f64() * 9.0, 3.4 - k.to_f64() * 0.2, 0xffe68a, 0.9 - k.to_f64() * 0.06) }
+        }
+        .Rabbit => {
+            a.glow(cx, 380.0, 700.0, 0xffffff, 0.65)
+            for (x, y, r) in [(cx, 400.0f64, 230.0f64)] {
+                a.disc(x, y, r + 24.0, 0xc99a3c, 1.0)
+                a.disc(x, y, r, 0xfffaf0, 1.0)
+                for k in 0..12u64 { let q = k.to_f64() * 0.5235987756; let n: f64 = if k % 3 == 0 { 38.0 } else { 20.0 }; a.line([(x + q.cos() * (r - 16.0), y + q.sin() * (r - 16.0)), (x + q.cos() * (r - 16.0 - n), y + q.sin() * (r - 16.0 - n))], if k % 3 == 0 { 9.0 } else { 4.0 }, 0x4a3a66, 1.0) }
+                a.line([(x, y), (x - 66.0, y - 92.0)], 13.0, 0x4a3a66, 1.0)
+                a.line([(x, y), (x + 14.0, y - 172.0)], 8.0, 0x4a3a66, 1.0)
+                a.disc(x, y, 14.0, 0xb23a58, 1.0)
+                a.rect(x - 20.0, y - r - 60.0, 40.0, 42.0, 0xc99a3c, 1.0)
+                a.ring(x, y - r - 80.0, 28.0, 10.0, 0xc99a3c, 1.0)
+            }
+            a.ridge(800.0, 40.0, 0.5, 0x86b88a, 1.0)
+            for (x, y, s, c) in [(cx - 430.0f64, 830.0f64, 1.5f64, 0xc8405eu32), (cx - 290.0f64, 880.0f64, 0.9f64, 0x7a64c8u32), (cx + 380.0f64, 840.0f64, 1.3f64, 0x5a8ad0u32), (cx + 520.0f64, 890.0f64, 0.9f64, 0xc8405eu32)] { a.poly([(x - 20.0 * s, y + 90.0 * s), (x - 15.0 * s, y - 40.0 * s), (x + 15.0 * s, y - 40.0 * s), (x + 20.0 * s, y + 90.0 * s)], 0xfff6e6, 1.0); let l: Vec<leaf.P2> = []; for k in 0..=24u64 { let q = 3.1415927 + k.to_f64() / 24.0 * 3.1415927; l.push(a.p(x + q.cos() * 92.0 * s, y - 34.0 * s + q.sin() * 84.0 * s)) }; a.b.poly(l, c, 1.0); for (dx, dy, r) in [(-44.0f64, -62.0f64, 11.0f64), (0.0f64, -88.0f64, 14.0f64), (42.0f64, -60.0f64, 12.0f64), (12.0f64, -48.0f64, 7.0f64)] { a.disc(x + dx * s, y + dy * s, r * s, 0xffffff, 0.92) } }
+            a.ridge(910.0, 26.0, 0.5, 0x5f9a6e, 1.0)
+            a.petals(30, 0xffffff, 10.0)
+        }
+        .Deep => {
+            for k in 0..7u64 { let x = cx - 560.0 + k.to_f64() * 190.0; a.poly([(x, -10.0), (x + 60.0, -10.0), (x + 260.0, 760.0), (x + 60.0, 760.0)], 0xbdf4ee, 0.06) }
+            a.ridge(800.0, 90.0, 1.4, 0x072a34, 1.0)
+            let (x, y): (f64, f64) = (cx - 40.0, 470.0)
+            a.poly([(x + 300.0, y - 14.0), (x + 1100.0, y - 190.0), (x + 1100.0, y + 230.0), (x + 300.0, y + 22.0)], 0xfff0b8, 0.14)
+            a.glow(x + 270.0, y, 210.0, 0xffe8a0, 0.7)
+            a.poly([(x - 330.0, y), (x - 210.0, y - 58.0), (x, y - 84.0), (x + 190.0, y - 62.0), (x + 296.0, y), (x + 190.0, y + 62.0), (x, y + 84.0), (x - 210.0, y + 58.0)], 0x3a3428, 1.0)
+            a.line([(x - 320.0, y), (x + 290.0, y)], 5.0, 0x8c7440, 1.0)
+            a.poly([(x - 60.0, y - 78.0), (x - 40.0, y - 132.0), (x + 54.0, y - 132.0), (x + 84.0, y - 76.0)], 0x3a3428, 1.0)
+            for k in 0..9u64 { a.poly([(x - 200.0 + k.to_f64() * 42.0, y - 70.0 - (k % 5).to_f64() * 4.0), (x - 188.0 + k.to_f64() * 42.0, y - 98.0), (x - 172.0 + k.to_f64() * 42.0, y - 70.0 - (k % 5).to_f64() * 4.0)], 0x2c281f, 1.0) }
+            for k in 0..4u64 { a.disc(x - 90.0 + k.to_f64() * 72.0, y + 16.0, 21.0, 0xffdf8c, 1.0); a.ring(x - 90.0 + k.to_f64() * 72.0, y + 16.0, 22.0, 6.0, 0x9a7c3c, 1.0) }
+            for s in [-1.0f64, 1.0f64] { a.poly([(x - 320.0, y), (x - 400.0, y + s * 74.0), (x - 366.0, y + s * 6.0)], 0x4a4030, 1.0) }
+            for k in 0..8u64 { let l: Vec<leaf.P2> = []; let bx = cx - 640.0 + k.to_f64() * 180.0; for q in 0..=20u64 { let v = q.to_f64() / 20.0; l.push(a.p(bx + (v * 7.0 + k.to_f64()).sin() * 20.0 * v, 1000.0 - v * (140.0 + ((k * 53) % 90).to_f64()))) }; a.b.line(l, 9.0 * a.u, 0x0c4a48, 1.0) }
+            a.ridge(930.0, 30.0, 1.0, 0x04161c, 1.0)
+            for _ in 0..60u64 { let bx = a.d.of(0.0, a.w); a.ring(bx, a.d.of(60.0, 940.0), a.d.of(2.0, 8.0), 1.5, 0xd8fbf6, a.d.of(0.2, 0.6)) }
+        }
+        .Towers => {
+            a.glow(cx, 760.0, 760.0, 0xff8a3a, 0.7)
+            // The city hangs from the roof of the hollow.
+            let x = 0.0f64
+            while x < a.w { let w = a.d.of(38.0, 92.0); let h = a.d.of(70.0, 330.0) * (1.0 - ((x - cx) / a.w).abs() * 0.7); a.rect(x, -10.0, w, h, 0x120a20, 1.0); let y = 14.0f64; while y < h - 26.0 { if a.d.roll() < 0.3 { a.rect(x + 9.0, y, w - 18.0, 3.0, 0xffa24a, 0.7) }; y += 15.0 }; x += w + a.d.of(4.0, 26.0) }
+            a.ridge(790.0, 40.0, 1.0, 0x3a1526, 1.0)
+            a.poly([(cx - 190.0, 860.0), (cx, 610.0), (cx + 190.0, 860.0)], 0x1a0d22, 1.0)
+            a.poly([(cx, 610.0), (cx + 190.0, 860.0), (cx + 40.0, 860.0)], 0x2c1430, 1.0)
+            a.fall(860.0, 1000.0, 0x5a1c24, 1.0, 0x180a18, 1.0)
+            a.water(868.0, 0xffb060, 18, cx, 520.0)
+            for (x, h) in [(cx - 360.0f64, 420.0f64), (cx + 330.0f64, 480.0f64)] { a.glow(x, 860.0 - h * 0.6, 260.0, 0xff6ab0, 0.5); a.rect(x - 9.0, 860.0 - h, 18.0, h, 0xffd0e8, 0.92); a.rect(x - 84.0, 860.0 - h * 0.7, 168.0, 17.0, 0xffd0e8, 0.92) }
+            a.birds(8, cx + 60.0, 500.0, 240.0, 13.0, 0x120a20)
+        }
+        .Planet => {
+            a.disc(cx + 420.0, 220.0, 96.0, 0xc8f0b0, 0.5)
+            a.disc(cx - 480.0, 160.0, 48.0, 0xf6ffd8, 0.85)
+            a.glow(cx, 660.0, 760.0, 0xe8ffb8, 0.5)
+            a.cloud(cx - 200.0, 420.0, 520.0, 0xd8f6c8, 0.35)
+            a.fall(700.0, 1000.0, 0x4fae7c, 1.0, 0x1c5a4c, 1.0)
+            a.water(712.0, 0xe8ffd0, 30, cx, 900.0)
+            for (x, y, w, h) in [(cx - 420.0f64, 760.0f64, 330.0f64, 190.0f64), (cx + 330.0f64, 730.0f64, 270.0f64, 270.0f64), (cx - 20.0f64, 820.0f64, 420.0f64, 90.0f64)] { a.poly([(x - w * 0.5, y), (x - w * 0.42, y - h), (x + w * 0.42, y - h), (x + w * 0.5, y)], 0x3a6a5c, 1.0); a.oval(x, y - h, w * 0.44, 22.0, 0x58a8c8, 1.0); a.poly([(x + w * 0.1, y), (x + w * 0.16, y - h), (x + w * 0.42, y - h), (x + w * 0.5, y)], 0x28504a, 0.8) }
+            for (x, y, s) in [(cx - 500.0f64, 566.0f64, 1.0f64), (cx - 350.0f64, 562.0f64, 1.4f64), (cx + 300.0f64, 454.0f64, 1.2f64), (cx + 400.0f64, 456.0f64, 0.8f64), (cx - 90.0f64, 726.0f64, 1.0f64), (cx + 70.0f64, 728.0f64, 1.3f64)] { a.line([(x, y), (x + 4.0 * s, y - 120.0 * s)], 6.0 * s, 0xd8e6c0, 1.0); a.disc(x + 4.0 * s, y - 138.0 * s, 32.0 * s, 0x3f8fae, 1.0); a.disc(x - 5.0 * s, y - 147.0 * s, 17.0 * s, 0x74bcd2, 0.7) }
+            for k in 0..7u64 { let q = k.to_f64(); a.disc(cx - 130.0 + q * 43.0, 930.0 - (k % 2).to_f64() * 18.0, 19.0, 0xffa630, 1.0); a.disc(cx - 136.0 + q * 43.0, 923.0 - (k % 2).to_f64() * 18.0, 6.0, 0xfff0c0, 0.9); a.disc(cx - 128.0 + q * 43.0, 933.0 - (k % 2).to_f64() * 18.0, 3.4, 0xd83a20, 1.0) }
+        }
+        .Gears => {
+            a.stars(240, 640.0, 0xf4efe4)
+            // The galaxy it rules.
+            for arm in 0..2u64 { for k in 0..240u64 { let q = k.to_f64() / 240.0; let g = q * 7.0 + arm.to_f64() * 3.1415927; let r = 20.0 + q * 380.0; let j = a.d.of(-20.0, 20.0) * (0.4 + q); a.disc(cx + g.cos() * (r + j), 330.0 + g.sin() * (r + j) * 0.36, a.d.of(1.2, 4.4), if a.d.roll() < 0.3 { 0xffdca0 } else { 0xc8d8ff }, 0.85 - q * 0.6) } }
+            a.glow(cx, 330.0, 240.0, 0xffe8bc, 0.85)
+            a.fall(560.0, 860.0, 0x5a4a5e, 0.0, 0xe0b98a, 0.5)
+            for (x, r, c) in [(cx - 440.0f64, 190.0f64, 0x3a3648u32), (cx + 460.0f64, 230.0f64, 0x343044u32), (cx, 270.0f64, 0x2a2738u32)] { a.oval(x, 860.0, r, r * 0.86, c, 1.0); for k in 1..6u64 { let q = k.to_f64() / 6.0; a.line([(x - r * (1.0 - q * q).sqrt(), 860.0 - r * 0.86 * q), (x + r * (1.0 - q * q).sqrt(), 860.0 - r * 0.86 * q)], 2.0, 0xe0b96a, 0.4) }; a.line([(x, 860.0 - r * 0.86), (x, 800.0 - r * 0.86 - r * 0.3)], 7.0, c, 1.0); a.disc(x, 800.0 - r * 0.86 - r * 0.3, 5.0, 0xffe0a0, 1.0) }
+            a.town(880.0, 20.0, 130.0, 0x14131e, 0xffd48a, 0.24)
+        }
+    }
+    a.b.done()
+}
+

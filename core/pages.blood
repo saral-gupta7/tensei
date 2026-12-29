@@ -1,0 +1,256 @@
+/// All pages at once, small: chosen, moved, turned, and taken into other files. And the list at the side.
+namespace tensei
+
+pub fn Session.begin_grid(mut s: Session) { if s.here() is .None { return }; if s.mode is .Grid { s.end_grid(false); return }; s.grid = s.page(); s.sel = .None; s.mode = .Grid; s.rev += 1 }
+fn Session.end_grid(mut s: Session, go: bool) { let p = s.grid; s.mode = .Read; s.chosen = []; if go { s.go_page(p) }; s.rev += 1 }
+
+/// The chosen pages, or the one the choice rests on, in their order.
+pub fn Session.these_pages(s: Session) -> Vec<u64> { if s.chosen.len() > 0 { let all = s.chosen.clone(); all.sort_by { a, b => a.cmp(b) }; all } else if s.mode is .Grid { [s.grid] } else { [s.page()] } }
+
+fn Session.grid_to(mut s: Session, p: u64) { if s.di() is .Some(d) { let to = std.num.min(p, std.num.max(s.docs[d].len(), 1) - 1); if s.grid_from is .Some(a) { s.chosen = []; for i in std.num.min(a, to)..=std.num.max(a, to) { s.chosen.push(i) } }; s.grid = to; s.rev += 1 } }
+pub fn Session.choose_page(mut s: Session, p: u64) { let next: Vec<u64> = []; let had = false; for q in s.chosen { if q == p { had = true } else { next.push(q) } }; if !had { next.push(p) }; s.chosen = move next; s.rev += 1 }
+
+pub fn Session.grid_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let .Some((_, d)) = s.here() else { s.mode = .Read; return }
+    let n = s.docs[d].len()
+    if !s.wait.is_empty() {
+        let w = std.mem.take(mut s.wait)
+        s.rev += 1
+        if w == "g" { match k.ch { 'g' => s.grid_to(if s.count.is_empty() { 0 } else { s.times() - 1 }), 'x' => s.begin_export(), 't' => { s.mode = .Read; s.next_doc_by(1); s.begin_grid() }, 'T' => { s.mode = .Read; s.next_doc_by(0 - 1); s.begin_grid() }, 'o' => s.run("ocr"), _ => () } }
+        s.count = ""
+        return
+    }
+    if k.ch >= '1' && k.ch <= '9' || k.ch == '0' && !s.count.is_empty() { s.count = "${s.count}${std.text.from_scalar(k.ch)}"; s.rev += 1; return }
+    let c = s.grid_cols
+    if k.ctrl { match k.ch { 'd' => s.grid_to(s.grid + c * 2), 'u' => s.grid_to(s.grid - std.num.min(s.grid, c * 2)), 'r' => s.redo(), _ => () }; return }
+    match k.ch {
+        'l' | RIGHT => { let q = s.times(); s.grid_to(s.grid + q) }
+        'h' | LEFT => { let q = s.times(); s.grid_to(s.grid - std.num.min(s.grid, q)) }
+        'j' | DOWN => { let q = s.times(); if s.grid + c * q < n { s.grid_to(s.grid + c * q) } else if (s.grid / c) < (n - 1) / c { s.grid_to(n - 1) } }
+        'k' | UP => { let q = s.times(); if s.grid >= c * q { s.grid_to(s.grid - c * q) } }
+        'g' => { s.wait = "g"; s.rev += 1; return }
+        'G' => { if s.count.is_empty() { s.grid_to(n - 1) } else { let q = s.times(); s.grid_to(q - 1) } }
+        32 => s.grid_to(s.grid + c * 3)
+        'x' => { s.choose_page(s.grid); s.grid_to(s.grid + 1) }
+        'V' | 'v' => { s.grid_from = if s.grid_from is .Some(_) { .None } else { .Some(s.grid) }; if s.grid_from is .Some(a) { s.chosen = [a] } }
+        'a' => { if s.chosen.len() == n { s.chosen = [] } else { s.chosen = []; for i in 0..n { s.chosen.push(i) } } }
+        'd' | RUBOUT | DELETE => s.cut_pages(true)
+        'y' => s.cut_pages(false)
+        'p' => s.paste_pages(s.grid + 1)
+        'P' => s.paste_pages(s.grid)
+        'r' => s.turn_pages(1)
+        'R' => s.turn_pages(3)
+        'J' | '>' => s.move_pages(1)
+        'K' | '<' => s.move_pages(0 - 1)
+        'u' => s.undo()
+        '+' | '=' => s.set.thumbs = std.num.max(s.set.thumbs, 3) - 1
+        '-' => s.set.thumbs = std.num.min(s.set.thumbs + 1, 10)
+        ENTER => s.end_grid(true)
+        ESC => if s.grid_from is .Some(_) || s.chosen.len() > 0 { s.grid_from = .None; s.chosen = [] } else { s.end_grid(false) }
+        'T' | 'q' => s.end_grid(false)
+        'o' => s.menu(.Files)
+        ':' => s.menu(.Actions)
+        '?' => s.help()
+        '/' => { s.end_grid(false); s.begin_search(false) }
+        _ => ()
+    }
+    s.count = ""
+    s.rev += 1
+}
+
+fn some_pages(n: u64) -> str { if n == 1 { "1 page" } else { "$n pages" } }
+
+/// Copies pages, and takes them out when `cut`.
+pub fn Session.cut_pages(mut s: Session, cut: bool) {
+    let .Some((_, d)) = s.here() else { return }
+    let all = s.these_pages()
+    let n = s.docs[d].len()
+    if cut && all.len() >= n { s.warn("At least one page has to stay"); return }
+    s.clips = []
+    for p in all { if p < n { let sh = s.docs[d].sheets[p].clone(); s.clips.push(Clip { file: s.docs[d].files[sh.file].clone(), geos: s.docs[d].geos[sh.file].clone(), sheet: sh }) } }
+    s.grid_from = .None
+    s.chosen = []
+    if cut {
+        s.docs[d].keep()
+        let next: Vec<leaf.Sheet> = []
+        for i in 0..n { if !all.contains(i) { next.push(s.docs[d].sheets[i].clone()) } }
+        s.docs[d].sheets = move next
+        s.grid = std.num.min(all[0], s.docs[d].len() - 1)
+        s.settled()
+        s.say("${some_pages(all.len())} cut. p puts them back in")
+    } else { s.say("${some_pages(all.len())} copied. p puts them in, in this file or another") }
+}
+
+pub fn Session.paste_pages(mut s: Session, at: u64) {
+    let .Some((_, d)) = s.here() else { return }
+    if s.clips.len() == 0 { s.say("No pages have been copied"); return }
+    s.docs[d].keep()
+    let put: Vec<leaf.Sheet> = []
+    for c in s.clips.clone() {
+        let f: Option<u64> = .None
+        for i in 0..s.docs[d].files.len() { if s.docs[d].files[i].path == c.file.path && s.docs[d].files[i].stamp == c.file.stamp { f = .Some(i) } }
+        if f is .None { s.docs[d].files.push(c.file.clone()); while s.docs[d].geos.len() < s.docs[d].files.len() - 1 { s.docs[d].geos.push([]) }; s.docs[d].geos.push(c.geos.clone()); f = .Some(s.docs[d].files.len() - 1) }
+        put.push(leaf.Sheet { file: f ?? 0, ..c.sheet.clone() })
+    }
+    let next: Vec<leaf.Sheet> = []
+    let n = s.docs[d].len()
+    let to = std.num.min(at, n)
+    for i in 0..=n { if i == to { for q in put { next.push(q.clone()) } }; if i < n { next.push(s.docs[d].sheets[i].clone()) } }
+    s.docs[d].sheets = move next
+    s.grid = to
+    s.settled()
+    s.say("${some_pages(put.len())} put in")
+}
+
+pub fn Session.turn_pages(mut s: Session, by: u64) {
+    let .Some((_, d)) = s.here() else { return }
+    s.docs[d].keep()
+    for p in s.these_pages() { if p < s.docs[d].len() { s.docs[d].sheets[p].turn = (s.docs[d].sheets[p].turn + by) % 4 } }
+    s.settled()
+    s.last_does = if by == 1 { "turn" } else { "turn back" }
+}
+
+/// Moves pages one place on, or back.
+fn Session.move_pages(mut s: Session, by: i64) {
+    let .Some((_, d)) = s.here() else { return }
+    let all = s.these_pages()
+    let n = s.docs[d].len()
+    let first = all[0]
+    let last = all[all.len() - 1]
+    if by < 0 && first == 0 || by > 0 && last + 1 >= n { return }
+    s.docs[d].keep()
+    let had = s.chosen.len() > 0
+    let next: Vec<u64> = []
+    // Each trades places with its neighbour, the one in front first.
+    let swap: Vec<u64> = if by > 0 { let back: Vec<u64> = []; for k in 0..all.len() { back.push(all[all.len() - 1 - k]) }; back } else { all.clone() }
+    for i in swap {
+        let j = if by > 0 { i + 1 } else { i - 1 }
+        let q = s.docs[d].sheets[i].clone()
+        s.docs[d].sheets[i] = s.docs[d].sheets[j].clone()
+        s.docs[d].sheets[j] = q
+        next.push(j)
+    }
+    if had { s.chosen = move next; s.grid = step(s.grid, by, n) } else { s.grid = step(s.grid, by, n) }
+    s.settled()
+}
+
+/// After pages were changed: everything finds its place again.
+fn Session.settled(mut s: Session) { s.hits = []; s.find_to = 0; s.picked = .None; s.sel = .None; s.fit(); s.list_notes(); s.rev += 1 }
+
+pub fn Session.merge(mut s: Session, path: str) needs { std.sys.Fs } {
+    let .Some((_, d)) = s.here() else { return }
+    let p = std.path.normalize(s.full(path))
+    let (n, when) = stamp_of(p)
+    if n == 0 || !is_pdf(p) { s.warn("There is no PDF at ${s.short(p)}"); return }
+    let f = leaf.File { path: p, stamp: when }
+    s.docs[d].files.push(f.clone())
+    s.doing = "Reading it…"
+    s.queue.push(.Facts { doc: s.docs[d].id, nth: s.docs[d].files.len() - 1, file: f })
+    s.rev += 1
+}
+
+// ---------------------------------------------------------------- the words of a scan
+
+pub fn Session.begin_read(mut s: Session, all: bool) {
+    let .Some((_, d)) = s.here() else { return }
+    let n: u64 = 0
+    let some = if s.chosen.len() > 0 { s.chosen.clone() } else { [] }
+    for p in 0..s.docs[d].len() {
+        if some.len() > 0 && !some.contains(p) { continue }
+        let sh = s.docs[d].sheets[p].clone()
+        if sh.words.len() > 0 { continue }
+        let has = sh.file == 0 && sh.page < s.docs[d].words.len() && (if s.docs[d].words[sh.page] is .Some(u) { u.len() > 12 } else { false })
+        if has && !all { continue }
+        s.read_todo.push((s.docs[d].id, p))
+        n += 1
+    }
+    if n == 0 { s.say("Every page has its words already"); return }
+    s.read_left += n
+    s.docs[d].keep()
+    s.doing = "Reading ${some_pages(n)}…"
+    s.rev += 1
+}
+
+fn Session.take_read(mut s: Session, doc: u64, nth: u64, page: u64, words: Vec<leaf.Said>) {
+    s.read_left -= std.num.min(s.read_left, 1)
+    s.doing = if s.read_left > 0 { "Reading, ${some_pages(s.read_left)} to go…" } else { "" }
+    if s.doc_no(doc) is .Some(d) {
+        for i in 0..s.docs[d].sheets.len() { if s.docs[d].sheets[i].file == nth && s.docs[d].sheets[i].page == page { s.docs[d].sheets[i].words = words.clone() } }
+        let t = text_of(words)
+        let k = nth * 1_000_000 + page
+        for n in 0..s.docs[d].leaves.len() { if s.docs[d].leaves[n].key == k { t.links = s.docs[d].leaves[n].text.links.clone(); t.olds = s.docs[d].leaves[n].text.olds.clone(); t.fields = s.docs[d].leaves[n].text.fields.clone(); let _ = s.docs[d].leaves.try_remove(n); break } }
+        if nth == 0 && page < s.docs[d].words.len() { s.docs[d].words[page] = .Some(t.units.clone()) }
+        s.docs[d].learn(k, t, s.now)
+        s.docs[d].dirty = true
+    }
+    if s.read_left == 0 { s.say("Read. Its words can be found and chosen now, and ⌘S keeps them") }
+}
+
+/// Words that were read, as the letters of a page: each has its share of the line.
+pub fn text_of(words: Vec<leaf.Said>) -> leaf.Text {
+    let t = leaf.Text {}
+    for w in words {
+        let u = units_of(w.text)
+        let each = w.at.w / std.num.max(u.len(), 1).to_f64()
+        for i in 0..u.len() { t.units.push(u[i]); t.boxes.push(leaf.area(w.at.x + each * i.to_f64(), w.at.y, each, w.at.h)) }
+        t.units.push(10)
+        t.boxes.push(leaf.Area {})
+    }
+    t
+}
+
+// ---------------------------------------------------------------- beside the page
+
+pub fn Session.toggle_side(mut s: Session, b: Beside) {
+    let .Some((_, d)) = s.here() else { return }
+    if s.beside is .Some(o) && o == b { s.beside = .None; if s.mode is .Side { s.mode = .Read }; s.fit(); s.rev += 1; return }
+    if b is .Chapters && s.docs[d].facts.chapters.len() == 0 { s.say("This file has no contents. T shows its pages"); return }
+    s.beside = .Some(b)
+    s.mode = .Side
+    if b is .Notes { s.list_notes(); s.side_at = 0; let p = s.page(); for i in 0..s.notes.len() { if s.notes[i].page <= p { s.side_at = i } } } else { s.side_at = s.chapter_at(d, s.page()) ?? 0 }
+    s.rev += 1
+}
+fn Session.side_len(s: Session) -> u64 { if s.beside is .Some(.Notes) { s.notes.len() } else if s.di() is .Some(d) { s.docs[d].facts.chapters.len() } else { 0 } }
+
+pub fn Session.side_go(mut s: Session, i: u64) {
+    if s.beside is .Some(.Notes) { if i < s.notes.len() { let n = s.notes[i].clone(); if s.here() is .Some((v, d)) { let a = s.note_area(d, n); s.views[v].mark_way(); s.bring(n.page, a) } } } else { s.go_chapter(i) }
+    s.side_at = i
+    s.rev += 1
+}
+/// The next thing that was marked, or the one before.
+fn Session.step_note(mut s: Session, by: i64) {
+    s.list_notes()
+    let p = s.page()
+    if s.notes.len() == 0 { s.say("Nothing is marked in this file"); return }
+    let to: Option<u64> = .None
+    if by > 0 { for i in 0..s.notes.len() { if s.notes[i].page > p { to = .Some(i); break } } } else { for i in 0..s.notes.len() { if s.notes[i].page < p { to = .Some(i) } } }
+    if to is .Some(i) { let n = s.notes[i].clone(); if s.here() is .Some((v, d)) { let a = s.note_area(d, n); s.views[v].mark_way(); s.bring(n.page, a) } } else { s.say("That was the last one") }
+}
+
+pub fn Session.side_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let n = s.side_len()
+    let notes = s.beside is .Some(.Notes)
+    if s.beside is .None { s.mode = .Read; s.read_key(k); return }
+    if k.ctrl { match k.ch { 'd' => s.side_at = step(s.side_at, 10, n), 'u' => s.side_at = step(s.side_at, 0 - 10, n), 'r' => s.redo(), _ => () }; s.rev += 1; return }
+    match k.ch {
+        'j' | DOWN => s.side_at = step(s.side_at, 1, n)
+        'k' | UP => s.side_at = step(s.side_at, 0 - 1, n)
+        'G' => s.side_at = std.num.max(n, 1) - 1
+        'g' => s.side_at = 0
+        ENTER | 32 => { s.side_go(s.side_at); s.mode = .Read }
+        'l' | RIGHT => s.mode = .Read
+        'o' => s.side_go(s.side_at)
+        'd' | RUBOUT | DELETE => if notes { s.rub_note(s.side_at) }
+        'c' | 'e' | 'i' => if notes && s.side_at < n { let q = s.notes[s.side_at].clone(); if q.old { s.say("That one was made elsewhere. d takes it away") } else { s.side_go(s.side_at); s.picked = .Some((q.page, q.at)); s.mode = .Read; s.write_on() } }
+        'y' => if notes && s.side_at < n { let q = s.notes[s.side_at].clone(); s.asks.push(.Copy(if q.quote.is_empty() { q.text.clone() } else { q.quote.clone() })); s.say("Copied") }
+        'u' => s.undo()
+        'x' => if notes { s.run("notes") }
+        't' => s.toggle_side(.Chapters)
+        ESC | 'q' => { s.beside = .None; s.mode = .Read; s.fit() }
+        ':' => s.menu(.Actions)
+        '?' => s.help()
+        '/' => { s.mode = .Read; s.begin_search(false) }
+        _ => ()
+    }
+    s.rev += 1
+}

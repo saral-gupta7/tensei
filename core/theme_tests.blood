@@ -1,0 +1,13 @@
+namespace tensei
+
+test "colours can be read" {
+    provide { std.sys.Host } {
+        let bad: u64 = 0
+        for t in THEMES {
+            for (n, a, b, least) in [("text", t.text, t.ground, 7.0f64), ("text on panel", t.text, t.panel, 7.0), ("muted", t.muted, t.ground, 4.5), ("muted on panel", t.muted, t.panel, 4.5), ("accent", t.accent, t.ground, 3.0), ("accent on panel", t.accent, t.panel, 3.0), ("warm", t.warm, t.panel, 3.0)] {
+                if contrast(a, b) < least { bad += 1; std.sys.Stdio.eprintln("${t.id}: $n ${contrast(a, b)}") }
+            }
+        }
+        assert bad == 0
+    }
+}

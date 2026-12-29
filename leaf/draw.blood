@@ -1,0 +1,322 @@
+/// Pages as pictures, and marks on them.
+namespace leaf
+
+/// How a page is to be drawn: `k` pixels to a point, from the pixel `x`, `y` of the whole page on. With a tint its white
+/// becomes `paper` and its black `ink`; what has a colour of its own keeps it.
+@derive(Copy, Eq)
+pub struct Look { pub k: f64 = 2.0, pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: u64 = 1, pub h: u64 = 1, pub tint: bool = false, pub paper: u32 = 0xffffff, pub ink: u32 = 0 }
+
+/// Carries the page's own places to pixels, for a canvas whose foot is at 0.
+fn carry(g: Geo, l: Look) -> [f64; 6] {
+    let k = l.k
+    let (_, tall) = g.size()
+    // As seen from the top left: x' = x k - l.x, and up from the foot: h - (y k - l.y).
+    let ex = 0.0 - l.x
+    let ey = l.h.to_f64() + l.y
+    let _ = tall
+    match g.turn % 4 {
+        0 => [k, 0.0, 0.0, k, ex - g.x * k, ey - (g.h + g.y) * k]
+        1 => [0.0, 0.0 - k, k, 0.0, ex - g.y * k, ey + g.x * k]
+        2 => [0.0 - k, 0.0, 0.0, 0.0 - k, ex + (g.x + g.w) * k, ey + g.y * k]
+        _ => [0.0, k, 0.0 - k, 0.0, ex + (g.y + g.h) * k, ey - (g.x + g.w) * k]
+    }
+}
+
+/// Draws a page the way it is to be. Nothing when the file can't be read.
+pub fn Desk.draw(mut d: Desk, f: File, s: Sheet, g: Geo, l: Look) -> Option<image.Image> needs { Mac } {
+    if l.w == 0 || l.h == 0 || l.w * l.h > 80_000_000 { return .None }
+    let pool = Mac.hold()
+    let p = page_of(d.doc(f), s.page)
+    if p == 0 { Mac.free(pool); return .None }
+    let px: Vec<u8> = Vec.filled(l.w * l.h * 4, 255)
+    let sp = srgb()
+    let ctx = Mac.canvas(mut px, l.w, l.h, 8, l.w * 4, sp, 5)
+    Mac.drop(sp)
+    if ctx == 0 { Mac.free(pool); return .None }
+    let m = carry(g, l)
+    Mac.push(ctx)
+    Mac.concat(ctx, m)
+    Mac.clip(ctx, g.x, g.y, g.w, g.h)
+    Mac.page(ctx, Mac.ask(p, Mac.name(c"pageRef")))
+    Mac.flush(ctx)
+    if l.tint { tinge(mut px, l.paper, l.ink) }
+    let dark = l.tint && !pale(l.paper)
+    olds(ctx, p, s, dark)
+    for q in s.marks { paint(ctx, q, dark) }
+    Mac.flush(ctx)
+    Mac.pop(ctx)
+    Mac.drop(ctx)
+    Mac.free(pool)
+    // Whatever was left clear shows the paper, and nothing under it.
+    .Some(image.Image { w: l.w.to_u32(), h: l.h.to_u32(), pixels: px })
+}
+
+/// The marks the file has already, without those that are to go, and forms as they were filled in.
+fn olds(ctx: u64, p: u64, s: Sheet, dark: bool) needs { Mac } {
+    let all = Mac.ask(p, Mac.name(c"annotations"))
+    let n = count(all)
+    if n == 0 { return }
+    for i in 0..n {
+        if s.gone.contains(i) { continue }
+        let a = item(all, i)
+        let sort = ours(Mac.ask(a, Mac.name(c"type")))
+        if sort == "Link" || sort == "Popup" { continue }
+        // The same page may stand in the file twice, filled in differently: what was there comes back after.
+        let was = ""
+        let fill: Option<str> = .None
+        for q in s.fills { if q.at == i { fill = .Some(q.text.clone()) } }
+        if fill is .Some(t) { was = filled(a); fill_in(a, t) }
+        if sort == "Highlight" && dark { glow_old(ctx, a) } else {
+            Mac.push(ctx)
+            let _ = Mac.two(a, Mac.name(c"drawWithBox:inContext:"), 1, ctx)
+            Mac.pop(ctx)
+        }
+        if fill is .Some(_) { fill_in(a, was) }
+    }
+}
+
+fn filled(a: u64) -> str needs { Mac } { if ours(Mac.ask(a, Mac.name(c"widgetFieldType"))) == "/Btn" { if Mac.ask(a, Mac.name(c"buttonWidgetState")) & 255 == 1 { "1" } else { "" } } else { ours(Mac.ask(a, Mac.name(c"widgetStringValue"))) } }
+fn fill_in(a: u64, t: str) needs { Mac } {
+    if ours(Mac.ask(a, Mac.name(c"widgetFieldType"))) == "/Btn" { let _ = Mac.one(a, Mac.name(c"setButtonWidgetState:"), if t.is_empty() { 0 } else { 1 }) } else { let _ = Mac.one(a, Mac.name(c"setWidgetStringValue:"), theirs(t)) }
+}
+
+/// On dark paper a highlight can't darken what is under it, so it only lies over it, thinly.
+fn glow_old(ctx: u64, a: u64) needs { Mac } {
+    let r = Mac.place(a, ways(c"PDFAnnotation", c"bounds"), 0)
+    let c = tint_of(Mac.ask(a, Mac.name(c"color")))
+    Mac.ink(ctx, red(c), green(c), blue(c), 0.3)
+    let quads = Mac.ask(a, Mac.name(c"quadrilateralPoints"))
+    let n = count(quads) / 4
+    if n == 0 { Mac.fill(ctx, r.x, r.y, r.w, r.h); return }
+    for i in 0..n {
+        let q = Area {}
+        for k in 0..4u64 {
+            let at = Mac.place(item(quads, i * 4 + k), ways(c"NSValue", c"pointValue"), 0)
+            let one = area(r.x + at.x, r.y + at.y, 0.001, 0.001)
+            q = if k == 0 { one } else { q.join(one) }
+        }
+        Mac.fill(ctx, q.x, q.y, q.w, q.h)
+    }
+}
+
+pub fn pale(c: u32) -> bool { red(c) * 0.299 + green(c) * 0.587 + blue(c) * 0.114 > 0.55 }
+
+/// Gives white and black other colours. Every pixel is so much white, so much black and so much of a colour of its own:
+/// the colour stays, and the edges of letters stay as soft as they were.
+fn tinge(mut p: Vec<u8>, paper: u32, ink: u32) {
+    let white: Vec<u32> = Vec.filled(768, 0)
+    let black: Vec<u32> = Vec.filled(768, 0)
+    for c in 0..3u64 {
+        let sh = (16 - c * 8).to_u32()
+        for v in 0..256u64 {
+            white[c * 256 + v] = ((paper >> sh) & 255) * v.to_u32() / 255
+            black[c * 256 + v] = ((ink >> sh) & 255) * (255 - v.to_u32()) / 255
+        }
+    }
+    let i: u64 = 0
+    let n = p.len()
+    while i + 3 < n {
+        let r = p[i].to_u64()
+        let g = p[i + 1].to_u64()
+        let b = p[i + 2].to_u64()
+        let hi = std.num.max(r, std.num.max(g, b))
+        let lo = std.num.min(r, std.num.min(g, b))
+        p[i] = (white[lo] + black[hi] + (r - lo).to_u32()).to_u8()
+        p[i + 1] = (white[256 + lo] + black[256 + hi] + (g - lo).to_u32()).to_u8()
+        p[i + 2] = (white[512 + lo] + black[512 + hi] + (b - lo).to_u32()).to_u8()
+        i += 4
+    }
+}
+
+fn run(ctx: u64, l: [P2]) needs { Mac } {
+    if l.len() == 0 { return }
+    Mac.from(ctx, l[0].x, l[0].y)
+    if l.len() == 1 { Mac.to(ctx, l[0].x + 0.01, l[0].y) }
+    for i in 1..l.len() { Mac.to(ctx, l[i].x, l[i].y) }
+}
+
+/// Draws one mark. The canvas counts in the page's own points by now.
+fn paint(ctx: u64, m: Mark, dark: bool) needs { Mac } {
+    let (r, g, b) = (red(m.tint), green(m.tint), blue(m.tint))
+    Mac.push(ctx)
+    Mac.cap(ctx, 1)
+    Mac.bend(ctx, 1)
+    match m.sort {
+        .Glow => {
+            // 1 darkens what is under it, as a real pen does.
+            if !dark { Mac.blend(ctx, 1) }
+            Mac.ink(ctx, r, g, b, if dark { 0.32 } else { 0.62 })
+            for a in m.areas { round_fill(ctx, a.grow(0.6), 1.6) }
+        }
+        .Under | .Strike => {
+            Mac.pen(ctx, r, g, b, 1.0)
+            for a in m.areas {
+                Mac.thick(ctx, std.f64.max(a.h * 0.065, 0.7))
+                let y = if m.sort is .Under { a.y + a.h * 0.02 } else { a.y + a.h * 0.42 }
+                Mac.from(ctx, a.x, y)
+                Mac.to(ctx, a.x + a.w, y)
+                Mac.stroke(ctx)
+            }
+        }
+        .Pen | .Arrow => {
+            Mac.pen(ctx, r, g, b, 1.0)
+            Mac.thick(ctx, m.size)
+            for l in m.lines { run(ctx, l); Mac.stroke(ctx) }
+        }
+        .Sign => if m.file.is_empty() {
+            Mac.pen(ctx, r, g, b, 1.0)
+            Mac.thick(ctx, m.size)
+            for l in m.lines { run(ctx, l); Mac.stroke(ctx) }
+        } else if m.areas.len() > 0 {
+            let img = load(m.file)
+            if img != 0 {
+                let (w, h) = stand(ctx, m)
+                Mac.lay(ctx, 0.0, 0.0 - h, w, h, img)
+                Mac.drop(img)
+            }
+        }
+        .Frame => {
+            Mac.pen(ctx, r, g, b, 1.0)
+            Mac.thick(ctx, m.size)
+            for a in m.areas {
+                let c = std.f64.min(3.0, std.f64.min(a.w, a.h) * 0.5)
+                let q = Mac.round(a.x, a.y, a.w, a.h, c, c, 0)
+                Mac.trace(ctx, q)
+                Mac.stroke(ctx)
+                Mac.drop(q)
+            }
+        }
+        .Hide => { Mac.ink(ctx, 0.0, 0.0, 0.0, 1.0); for a in m.areas { Mac.fill(ctx, a.x, a.y, a.w, a.h) } }
+        .Text => if m.areas.len() > 0 { let _ = stand(ctx, m); write_lines(ctx, m) }
+        .Smear => ()
+    }
+    Mac.pop(ctx)
+}
+
+fn round_fill(ctx: u64, a: Area, c: f64) needs { Mac } {
+    let k = std.f64.min(c, std.f64.min(a.w, a.h) * 0.5)
+    let q = Mac.round(a.x, a.y, a.w, a.h, k, k, 0)
+    Mac.trace(ctx, q)
+    Mac.flood(ctx)
+    Mac.drop(q)
+}
+
+/// Goes to the corner that is the top left as the page is seen, the right way up. Says how wide and tall it is there.
+fn stand(ctx: u64, m: Mark) -> (f64, f64) needs { Mac } {
+    let a = m.areas[0]
+    let t: [f64; 6] = match m.turn % 4 {
+        0 => [1.0, 0.0, 0.0, 1.0, a.x, a.y + a.h]
+        1 => [0.0, 1.0, -1.0, 0.0, a.x, a.y]
+        2 => [-1.0, 0.0, 0.0, -1.0, a.x + a.w, a.y]
+        _ => [0.0, -1.0, 1.0, 0.0, a.x + a.w, a.y + a.h]
+    }
+    Mac.concat(ctx, t)
+    if m.turn % 2 == 1 { (a.h, a.w) } else { (a.w, a.h) }
+}
+
+/// The letters marks are written in: every reader of PDFs has them.
+pub const HAND: str = "Helvetica"
+/// How far lines are apart, for letters of size 1.
+pub const LEAD: f64 = 1.22
+
+fn line_of(t: str, size: f64) -> u64 needs { Mac } {
+    let how = table()
+    let face = Mac.face(theirs(HAND), size, 0)
+    put(how, "NSFont", face)
+    if face != 0 { Mac.drop(face) }
+    put(how, "CTForegroundColorFromContext", yes(true))
+    // Letters set as one can't be found by every reader.
+    put(how, "NSLigature", number(0.0))
+    let said = Mac.ask(Mac.two(Mac.ask(Mac.kind(c"NSAttributedString"), Mac.name(c"alloc")), Mac.name(c"initWithString:attributes:"), theirs(t), how), Mac.name(c"autorelease"))
+    Mac.line(said)
+}
+
+fn write_lines(ctx: u64, m: Mark) needs { Mac } {
+    Mac.ink(ctx, red(m.tint), green(m.tint), blue(m.tint), 1.0)
+    let plain: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    Mac.letters(ctx, plain)
+    let i = 0.0f64
+    for l in m.text.split("\n") {
+        if !l.is_empty() {
+            let q = line_of(l, m.size)
+            Mac.write_at(ctx, 0.0, 0.0 - m.size * (0.95 + LEAD * i))
+            Mac.write(q, ctx)
+            Mac.drop(q)
+        }
+        i += 1.0
+    }
+}
+
+/// How much room words take up, in the letters of a mark.
+pub fn room_for(text: str, size: f64) -> (f64, f64) needs { Mac } {
+    let pool = Mac.hold()
+    let w = 0.0f64
+    let n = 0.0f64
+    for l in text.split("\n") {
+        n += 1.0
+        if l.is_empty() { continue }
+        let q = line_of(l, size)
+        let up: [f64; 1] = [0.0]
+        w = std.f64.max(w, Mac.line_wide(q, mut up, 0, 0))
+        Mac.drop(q)
+    }
+    Mac.free(pool)
+    (w + 1.0, size * (LEAD * n + 0.08))
+}
+
+/// A picture from a file, as theirs. Whoever asks drops it.
+fn load(path: str) -> u64 needs { Mac } {
+    let data = Mac.one(Mac.kind(c"NSData"), Mac.name(c"dataWithContentsOfFile:"), theirs(path))
+    if data == 0 { return 0 }
+    let src = Mac.source(data, 0)
+    if src == 0 { return 0 }
+    let img = Mac.whole(src, 0, 0)
+    Mac.drop(src)
+    img
+}
+
+/// Marks alone, on nothing: for what is being drawn right now. `at` is the part of the page they are wanted for.
+pub fn sketch(marks: [Mark], g: Geo, l: Look, dark: bool) -> image.Image needs { Mac } {
+    let px: Vec<u8> = Vec.filled(l.w * l.h * 4, 0)
+    let pool = Mac.hold()
+    let sp = srgb()
+    let ctx = Mac.canvas(mut px, l.w, l.h, 8, l.w * 4, sp, 1)
+    Mac.drop(sp)
+    if ctx != 0 {
+        let m = carry(g, l)
+        Mac.concat(ctx, m)
+        // On nothing there is nothing to darken.
+        for q in marks { paint(ctx, q, dark || q.sort is .Glow) }
+        Mac.flush(ctx)
+        Mac.drop(ctx)
+    }
+    Mac.free(pool)
+    loosen(mut px)
+    image.Image { w: l.w.to_u32(), h: l.h.to_u32(), pixels: px }
+}
+
+/// Marks on a picture whose points are its own pixels, from the foot up.
+pub fn mark_up(i: image.Image, marks: [Mark]) -> image.Image needs { Mac } {
+    let (w, h) = (i.w.to_u64(), i.h.to_u64())
+    let over = sketch(marks, Geo { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64(), turn: 0 }, Look { k: 1.0, w, h }, false)
+    let out = i.clone()
+    let n: u64 = 0
+    while n + 3 < out.pixels.len() {
+        let a = over.pixels[n + 3].to_u32()
+        if a > 0 { for k in 0..3u64 { out.pixels[n + k] = ((over.pixels[n + k].to_u32() * a + out.pixels[n + k].to_u32() * (255 - a) + 127) / 255).to_u8() }; out.pixels[n + 3] = std.num.max(out.pixels[n + 3], over.pixels[n + 3]) }
+        n += 4
+    }
+    out
+}
+
+/// Where something is on a page, in parts of it from the top left: left, top, right, bottom. For leaving out margins.
+pub fn filled_part(i: image.Image) -> Option<[f64; 4]> {
+    let (w, h) = (i.w.to_u64(), i.h.to_u64())
+    let (l, t, r, b) = (w, h, 0u64, 0u64)
+    for y in 0..h { for x in 0..w {
+        let k = (y * w + x) * 4
+        if i.pixels[k] < 236 || i.pixels[k + 1] < 236 || i.pixels[k + 2] < 236 { l = std.num.min(l, x); t = std.num.min(t, y); r = std.num.max(r, x + 1); b = std.num.max(b, y + 1) }
+    } }
+    if r <= l || b <= t { return .None }
+    .Some([l.to_f64() / w.to_f64(), t.to_f64() / h.to_f64(), r.to_f64() / w.to_f64(), b.to_f64() / h.to_f64()])
+}

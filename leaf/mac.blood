@@ -1,0 +1,184 @@
+/// The Mac's words, as plain numbers: 0 is nothing, and asking nothing is harmless.
+namespace leaf
+
+@derive(Copy)
+@repr(C)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+/// `objc_msgSend` takes and gives whole numbers only: a fraction travels in another register, and once one name is
+/// declared both ways some compilers read every answer from the wrong one. What gives back a place goes through
+/// `method_invoke`, and what takes one through `objc_msgSendSuper`. Each thread has objects of its own.
+pub shareable extern service Mac {
+    fn name(t: std.ffi.CStr) -> u64 = "sel_registerName";
+    fn kind(t: std.ffi.CStr) -> u64 = "objc_getClass";
+    fn hold() -> u64 = "objc_autoreleasePoolPush";
+    fn free(p: u64) = "objc_autoreleasePoolPop";
+    fn ask(o: u64, m: u64) -> u64 = "objc_msgSend";
+    fn one(o: u64, m: u64, a: u64) -> u64 = "objc_msgSend";
+    fn two(o: u64, m: u64, a: u64, b: u64) -> u64 = "objc_msgSend";
+    fn three(o: u64, m: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend";
+    fn bytes(o: u64, m: u64, b: [u8], how: u64) -> u64 = "objc_msgSend";
+    fn take(o: u64, m: u64, @ptr mut into: [u8], n: u64) = "objc_msgSend";
+    fn take_units(o: u64, m: u64, @ptr mut into: [u16], n: u64) = "objc_msgSend";
+    fn boxed(o: u64, m: u64, @ptr b: [f64], kind: std.ffi.CStr) -> u64 = "objc_msgSend";
+    fn way(c: u64, m: u64) -> u64 = "class_getInstanceMethod";
+    fn place(o: u64, way: u64, a: u64) -> Rect = "method_invoke";
+    fn made(@ptr of: [u64], m: u64, x: f64, y: f64, w: f64, h: f64, a: u64, b: u64) -> u64 = "objc_msgSendSuper";
+
+    fn keep(o: u64) -> u64 = "CFRetain";
+    fn drop(o: u64) = "CFRelease";
+    fn sort_of(o: u64) -> u64 = "CFGetTypeID";
+    fn sort_of_numbers() -> u64 = "CFNumberGetTypeID";
+    fn number_of(from: u64, sort: u64, @ptr v: [f64]) -> u64 = "CFNumberCreate";
+    fn number_in(o: u64, sort: u64, @ptr mut into: [f64]) -> u8 = "CFNumberGetValue";
+    fn relief(zone: u64, goal: u64) -> u64 = "malloc_zone_pressure_relief";
+
+    fn space(name: u64) -> u64 = "CGColorSpaceCreateWithName";
+    fn tint(r: f64, g: f64, b: f64, a: f64) -> u64 = "CGColorCreateSRGB";
+    fn canvas(@ptr mut into: [u8], w: u64, h: u64, bits: u64, row: u64, space: u64, how: u32) -> u64 = "CGBitmapContextCreate";
+    /// The same, with room of its own.
+    fn own_canvas(none: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, how: u32) -> u64 = "CGBitmapContextCreate";
+    fn shot(ctx: u64) -> u64 = "CGBitmapContextCreateImage";
+    fn shades(space: u64, @ptr parts: [f64], @ptr at: [f64], n: u64) -> u64 = "CGGradientCreateWithColorComponents";
+    fn shade_along(ctx: u64, g: u64, x0: f64, y0: f64, x1: f64, y1: f64, how: u32) = "CGContextDrawLinearGradient";
+    fn shade_round(ctx: u64, g: u64, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64, how: u32) = "CGContextDrawRadialGradient";
+    fn ring(ctx: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextAddEllipseInRect";
+    fn source_of(img: u64) -> u64 = "CGImageGetDataProvider";
+    fn copied(source: u64) -> u64 = "CGDataProviderCopyData";
+    fn shut(ctx: u64) = "CGContextClosePath";
+    fn flush(ctx: u64) = "CGContextFlush";
+    fn shadow(ctx: u64, dx: f64, dy: f64, blur: f64, c: u64) = "CGContextSetShadowWithColor";
+    fn clip_to_path(ctx: u64) = "CGContextClip";
+    fn push(ctx: u64) = "CGContextSaveGState";
+    fn pop(ctx: u64) = "CGContextRestoreGState";
+    fn concat(ctx: u64, @ptr m: [f64]) = "CGContextConcatCTM";
+    fn page(ctx: u64, page: u64) = "CGContextDrawPDFPage";
+    fn ink(ctx: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor";
+    fn pen(ctx: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor";
+    fn thick(ctx: u64, w: f64) = "CGContextSetLineWidth";
+    fn cap(ctx: u64, k: i32) = "CGContextSetLineCap";
+    fn bend(ctx: u64, k: i32) = "CGContextSetLineJoin";
+    fn blend(ctx: u64, k: i32) = "CGContextSetBlendMode";
+    fn soften(ctx: u64, k: i32) = "CGContextSetInterpolationQuality";
+    fn from(ctx: u64, x: f64, y: f64) = "CGContextMoveToPoint";
+    fn to(ctx: u64, x: f64, y: f64) = "CGContextAddLineToPoint";
+    fn stroke(ctx: u64) = "CGContextStrokePath";
+    fn fill(ctx: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextFillRect";
+    fn clip(ctx: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextClipToRect";
+    fn round(x: f64, y: f64, w: f64, h: f64, a: f64, b: f64, m: u64) -> u64 = "CGPathCreateWithRoundedRect";
+    fn trace(ctx: u64, path: u64) = "CGContextAddPath";
+    fn flood(ctx: u64) = "CGContextFillPath";
+    fn lay(ctx: u64, x: f64, y: f64, w: f64, h: f64, img: u64) = "CGContextDrawImage";
+    fn wide(img: u64) -> u64 = "CGImageGetWidth";
+    fn tall(img: u64) -> u64 = "CGImageGetHeight";
+    fn path() -> u64 = "CGPathCreateMutable";
+    fn path_from(p: u64, m: u64, x: f64, y: f64) = "CGPathMoveToPoint";
+    fn path_to(p: u64, m: u64, x: f64, y: f64) = "CGPathAddLineToPoint";
+
+    fn into(data: u64) -> u64 = "CGDataConsumerCreateWithCFData";
+    fn book(to: u64, @ptr area: [f64], how: u64) -> u64 = "CGPDFContextCreate";
+    fn begin(ctx: u64, @ptr area: [f64]) = "CGContextBeginPage";
+    fn end(ctx: u64) = "CGContextEndPage";
+    fn close(ctx: u64) = "CGPDFContextClose";
+
+    fn source(data: u64, how: u64) -> u64 = "CGImageSourceCreateWithData";
+    fn whole(src: u64, i: u64, how: u64) -> u64 = "CGImageSourceCreateImageAtIndex";
+    fn writer(into: u64, kind: u64, n: u64, how: u64) -> u64 = "CGImageDestinationCreateWithData";
+    fn add(to: u64, img: u64, how: u64) = "CGImageDestinationAddImage";
+    fn done(to: u64) -> u8 = "CGImageDestinationFinalize";
+
+    fn face(name: u64, size: f64, m: u64) -> u64 = "CTFontCreateWithName";
+    fn line(said: u64) -> u64 = "CTLineCreateWithAttributedString";
+    fn line_wide(l: u64, @ptr mut up: [f64], down: u64, gap: u64) -> f64 = "CTLineGetTypographicBounds";
+    fn write(l: u64, ctx: u64) = "CTLineDraw";
+    fn write_at(ctx: u64, x: f64, y: f64) = "CGContextSetTextPosition";
+    fn write_as(ctx: u64, k: i32) = "CGContextSetTextDrawingMode";
+    fn letters(ctx: u64, @ptr m: [f64]) = "CGContextSetTextMatrix";
+
+    fn meaning(book: u64, word: u64, at: u64, n: u64) -> u64 = "DCSCopyTextDefinition";
+}
+
+const DOUBLE: u64 = 13
+
+/// A string of theirs, from one of ours.
+pub fn theirs(t: str) -> u64 needs { Mac } { Mac.ask(Mac.bytes(Mac.ask(Mac.kind(c"NSString"), Mac.name(c"alloc")), Mac.name(c"initWithBytes:length:encoding:"), t, 4), Mac.name(c"autorelease")) }
+
+/// And one of ours, from anything of theirs that can say what it is.
+pub fn ours(o: u64) -> str needs { Mac } {
+    if o == 0 { return "" }
+    std.text.from_utf8_lossy(bytes_of(Mac.one(Mac.ask(o, Mac.name(c"description")), Mac.name(c"dataUsingEncoding:"), 4)))
+}
+
+fn bytes_of(data: u64) -> Vec<u8> needs { Mac } {
+    let n = Mac.ask(data, Mac.name(c"length"))
+    let out: Vec<u8> = Vec.filled(n, 0)
+    if n > 0 { Mac.take(data, Mac.name(c"getBytes:length:"), mut out, n) }
+    out
+}
+fn data_of(b: [u8]) -> u64 needs { Mac } { Mac.ask(Mac.bytes(Mac.ask(Mac.kind(c"NSData"), Mac.name(c"alloc")), Mac.name(c"initWithBytes:length:"), b, 0), Mac.name(c"autorelease")) }
+
+fn number(v: f64) -> u64 needs { Mac } { let one: [f64; 1] = [v]; Mac.ask(Mac.number_of(0, DOUBLE, one), Mac.name(c"autorelease")) }
+fn yes(on: bool) -> u64 needs { Mac } { Mac.one(Mac.kind(c"NSNumber"), Mac.name(c"numberWithBool:"), if on { 1 } else { 0 }) }
+fn real(v: u64) -> f64 needs { Mac } {
+    if v == 0 || Mac.sort_of(v) != Mac.sort_of_numbers() { return 0.0 }
+    let out: [f64; 1] = [0.0]
+    let _ = Mac.number_in(v, DOUBLE, mut out)
+    out[0]
+}
+fn table() -> u64 needs { Mac } { Mac.ask(Mac.kind(c"NSMutableDictionary"), Mac.name(c"dictionary")) }
+fn list() -> u64 needs { Mac } { Mac.ask(Mac.kind(c"NSMutableArray"), Mac.name(c"array")) }
+pub fn put(d: u64, name: str, v: u64) needs { Mac } { if v != 0 { let _ = Mac.two(d, Mac.name(c"setObject:forKey:"), v, theirs(name)) } }
+fn get(d: u64, name: str) -> u64 needs { Mac } { Mac.one(d, Mac.name(c"objectForKey:"), theirs(name)) }
+/// Sets what they call `name` on something. Fractions can only go this way.
+pub fn give(o: u64, name: str, v: u64) needs { Mac } { let _ = Mac.two(o, Mac.name(c"setValue:forKey:"), v, theirs(name)) }
+fn count(l: u64) -> u64 needs { Mac } { Mac.ask(l, Mac.name(c"count")) }
+fn item(l: u64, i: u64) -> u64 needs { Mac } { Mac.one(l, Mac.name(c"objectAtIndex:"), i) }
+fn truth(v: u64) -> bool { v & 255 != 0 }
+fn spot(x: f64, y: f64) -> u64 needs { Mac } { let r: [f64; 2] = [x, y]; Mac.boxed(Mac.kind(c"NSValue"), Mac.name(c"valueWithBytes:objCType:"), r, c"{CGPoint=dd}") }
+fn url_of(path: str) -> u64 needs { Mac } { Mac.one(Mac.kind(c"NSURL"), Mac.name(c"fileURLWithPath:"), theirs(path)) }
+fn srgb() -> u64 needs { Mac } { Mac.space(theirs("kCGColorSpaceSRGB")) }
+fn knows(o: u64, m: u64) -> bool needs { Mac } { truth(Mac.one(o, Mac.name(c"respondsToSelector:"), m)) }
+
+fn red(c: u32) -> f64 { ((c >> 16) & 255).to_f64() / 255.0 }
+fn green(c: u32) -> f64 { ((c >> 8) & 255).to_f64() / 255.0 }
+fn blue(c: u32) -> f64 { (c & 255).to_f64() / 255.0 }
+
+/// A colour of theirs, for marks.
+fn colour(c: u32, a: f64) -> u64 needs { Mac } {
+    let q = Mac.tint(red(c), green(c), blue(c), a)
+    let out = Mac.one(Mac.kind(c"NSColor"), Mac.name(c"colorWithCGColor:"), q)
+    Mac.drop(q)
+    out
+}
+
+/// Memory that was used once and isn't any more goes back to the Mac.
+pub fn give_back() needs { Mac } { let _ = Mac.relief(0, 0) }
+
+/// Theirs come with the colours already dimmed by how clear they are; ours don't.
+fn loosen(mut p: [u8]) {
+    let at: u64 = 0
+    while at + 3 < p.len() {
+        let a = p[at + 3].to_u32()
+        if a != 255 && a != 0 { for i in 0..3u64 { p[at + i] = std.num.min((p[at + i].to_u32() * 255 + a / 2) / a, 255).to_u8() } }
+        at += 4
+    }
+}
+
+/// One of our pictures as one of theirs. Whoever asks drops it.
+fn picture(i: image.Image) -> u64 needs { Mac } {
+    let p = i.pixels.clone()
+    let clear = false
+    let at: u64 = 0
+    while at + 3 < p.len() {
+        let a = p[at + 3].to_u32()
+        if a != 255 { clear = true; for k in 0..3u64 { p[at + k] = ((p[at + k].to_u32() * a + 127) / 255).to_u8() } }
+        at += 4
+    }
+    let sp = srgb()
+    let ctx = Mac.canvas(mut p, i.w.to_u64(), i.h.to_u64(), 8, i.w.to_u64() * 4, sp, if clear { 1 } else { 5 })
+    let out = if ctx != 0 { Mac.shot(ctx) } else { 0 }
+    if ctx != 0 { Mac.drop(ctx) }
+    if sp != 0 { Mac.drop(sp) }
+    // Theirs is only a copy from `shot` on: this keeps `p` until then.
+    if p.len() == 0 { 0 } else { out }
+}

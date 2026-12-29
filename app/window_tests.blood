@@ -1,0 +1,104 @@
+/// That what the window hears does what it is for: letters, the pointer, the wheel and ⌘. No window is shown.
+namespace tenseiapp
+
+priv struct Seen { a: App, sc: ui.Scene<Msg>, desk: leaf.Desk }
+
+/// What a pointer meets is what was drawn last.
+priv fn Seen.settle(mut q: Seen, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+    q.a.f.fit()
+    for v in mut q.a.f.s.views { let _ = v.tick(1.0, false) }
+    q.a.f.s.work_now(mut q.desk)
+    q.a.f.lay(mut sh)
+    q.sc.invalidate()
+    let fake = ui.FakeShell {}
+    let _ = q.sc.step(q.a, mut fake, ui.OutlineText { advance: 8.5 })
+}
+priv fn Seen.hear(mut q: Seen, mut sh: ui.Window, i: ui.Input) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+    q.sc.input(mut q.a, i)
+    for m in std.mem.take(mut q.a.inbox) { q.a.take(m.clone()) }
+    q.a.f.s.measure()
+    q.settle(mut sh)
+}
+priv fn Seen.type_in(mut q: Seen, mut sh: ui.Window, t: str) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } { q.hear(mut sh, ui.Input.Commit { text: t.clone() }) }
+priv fn Seen.with_cmd(mut q: Seen, mut sh: ui.Window, ch: u32) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } { q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Char { ch }, mods: ui.Mods { cmd: true } }) }
+/// Down at one place, over to another, and up.
+priv fn Seen.pull(mut q: Seen, mut sh: ui.Window, x: f64, y: f64, x2: f64, y2: f64) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+    q.hear(mut sh, ui.Input.Move { x: x.to_f32(), y: y.to_f32() })
+    q.hear(mut sh, ui.Input.Down { x: x.to_f32(), y: y.to_f32() })
+    for i in 1..=8u64 { let t = i.to_f64() / 8.0; q.hear(mut sh, ui.Input.Move { x: (x + (x2 - x) * t).to_f32(), y: (y + (y2 - y) * t).to_f32() }) }
+    q.hear(mut sh, ui.Input.Up { x: x2.to_f32(), y: y2.to_f32() })
+}
+priv fn Seen.press(mut q: Seen, mut sh: ui.Window, what: Hit) -> bool needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+    let at: Option<tensei.Box4> = .None
+    for z in q.a.f.zones { if z.hit == what { at = .Some(z.at) } }
+    let .Some(r) = at else { return false }
+    q.pull(mut sh, r.x + r.w * 0.5, r.y + r.h * 0.5, r.x + r.w * 0.5, r.y + r.h * 0.5)
+    true
+}
+/// Where a letter of the page is in the window.
+priv fn Seen.letter(q: Seen, page: u64, i: u64) -> tensei.Box4 {
+    let r = q.a.f.s.pane_box(q.a.f.s.views[0].pane)
+    let n = q.a.f.s.docs[0].leaf_at(page) ?? 0
+    let b = q.a.f.s.views[0].room_of(q.a.f.s.docs[0], page, q.a.f.s.docs[0].leaves[n].text.boxes[i])
+    tensei.box(b.x + r.x, b.y + r.y, b.w, b.h)
+}
+
+test "the pointer, the wheel and ⌘ do their work" {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.ProcSys, std.sys.FsSys, std.sys.Host, leaf.Mac } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let sh = ui.Window.open(1200.0, 900.0, "Tensei", .Dark, .Headless { scale: ui.BackingScale.Retina2x })
+            assert sh.is_open()
+            dress(mut sh)
+            let q = Seen { a: App { f: Face { s: tensei.new_session(), w: 1200.0, h: 900.0, still: true } }, sc: ui.Scene.open<Msg>(256, 1200.0, 900.0), desk: leaf.Desk {} }
+            q.a.f.scale = 2.0
+            q.a.f.s.store = "$dir/store"
+            q.a.f.fit()
+            q.a.f.s.open([path.clone()])
+            q.settle(mut sh)
+            ui.dispatch(mut q.sc, mut q.a, Msg.Start)
+            q.settle(mut sh)
+            // Two fingers down the page, and letters.
+            q.hear(mut sh, ui.Input.Wheel { x: 600.0, y: 400.0, dy: 120.0, precise: true })
+            assert q.a.f.s.views[0].to_y > 0.0
+            q.type_in(mut sh, "gg")
+            // Over the first words with the pointer: "Page 1 is".
+            let a = q.letter(0, 0)
+            let b = q.letter(0, 8)
+            q.pull(mut sh, a.x + 1.0, a.y + a.h * 0.5, b.x + b.w - 1.0, b.y + b.h * 0.5)
+            assert q.a.f.s.chosen_text().starts_with("Page 1 i")
+            q.type_in(mut sh, "s")
+            assert q.a.f.s.docs[0].sheets[0].marks.len() == 1
+            // An arrow, by hand.
+            q.type_in(mut sh, "eA")
+            q.pull(mut sh, 500.0, 600.0, 640.0, 660.0)
+            assert q.a.f.s.docs[0].sheets[0].marks.len() == 2
+            assert q.a.f.s.docs[0].sheets[0].marks[1].sort is .Arrow
+            // ⌘Z takes it back, ⌘S writes the other down.
+            q.with_cmd(mut sh, 'z')
+            assert q.a.f.s.docs[0].sheets[0].marks.len() == 1
+            q.with_cmd(mut sh, 's')
+            assert olds(path, 0).len() == 1
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            assert q.a.f.s.mode is .Read
+            // With ⌘ the wheel makes it larger, about the pointer.
+            let z = q.a.f.s.views[0].zoom
+            q.with_cmd(mut sh, '=')
+            assert q.a.f.s.views[0].zoom > z
+            // All pages, and a press on the fourth; Enter goes there.
+            q.type_in(mut sh, "T")
+            assert q.a.f.s.mode is .Grid
+            assert q.press(mut sh, .Sheet(3))
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Enter })
+            assert q.a.f.s.page() == 3
+            q.with_cmd(mut sh, 't')
+            assert q.a.f.s.mode is .Menu
+            q.with_cmd(mut sh, 't')
+            assert q.a.f.s.mode is .Read
+            sh.close()
+        }?
+    }
+}

@@ -1,0 +1,321 @@
+/// That keys do what they say, right down to the files that come out. The PDFs are made here.
+namespace tenseiapp
+
+struct Run { s: tensei.Session, desk: leaf.Desk }
+
+// ---------------------------------------------------------------- files to try it on
+
+const FRUIT: [str; 6] = ["apple", "banana", "cherry", "damson", "elder", "fig"]
+
+/// Puts the parts of a PDF together, with a table that says where each of them is.
+priv fn bound(parts: [str]) -> str {
+    let out = "%PDF-1.5\n"
+    let at: Vec<u64> = []
+    for i in 0..parts.len() { at.push(out.len()); out = "$out${i + 1} 0 obj\n${parts[i]}\nendobj\n" }
+    let table = out.len()
+    out = "${out}xref\n0 ${parts.len() + 1}\n0000000000 65535 f \n"
+    for q in at { let n = "$q"; while n.len() < 10 { n = "0$n" }; out = "$out$n 00000 n \n" }
+    "${out}trailer\n<< /Size ${parts.len() + 1} /Root 1 0 R >>\nstartxref\n$table\n%%EOF\n"
+}
+priv fn stream(t: str) -> str { "<< /Length ${t.len()} >>\nstream\n$t\nendstream" }
+
+/// Six pages about fruit, with two chapters, a link to page 4, a field to write in and a box to tick.
+priv fn fruit() -> str {
+    let kids = ""
+    for i in 0..6u64 { kids = "$kids ${10 + i * 2} 0 R" }
+    let p: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /AcroForm << /Fields [7 0 R 8 0 R] /DR << /Font << /F 3 0 R >> >> /DA (/F 12 Tf 0 g) >> >>",
+        "<< /Type /Pages /Count 6 /Kids [$kids ] >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Outlines /First 5 0 R /Last 6 0 R /Count 2 >>", "<< /Title (Sweet) /Parent 4 0 R /Next 6 0 R /Dest [10 0 R /Fit] >>", "<< /Title (Sour) /Parent 4 0 R /Prev 5 0 R /Dest [14 0 R /Fit] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 500 300 524] /DA (/F 12 Tf 0 g) /F 4 /P 10 0 R >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (yes) /Rect [100 460 116 476] /F 4 /P 10 0 R /AS /Off /V /Off /AP << /N << /Yes 22 0 R /Off 23 0 R >> >> >>",
+        "<< /Type /Annot /Subtype /Link /Rect [100 400 200 420] /Border [0 0 0] /Dest [16 0 R /Fit] >>"]
+    for i in 0..6u64 {
+        let more = if i == 0 { "/Annots [7 0 R 8 0 R 9 0 R]" } else { "" }
+        p.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F 3 0 R >> >> /Contents ${11 + i * 2} 0 R $more >>")
+        p.push(stream("BT /F 24 Tf 72 700 Td (Page ${i + 1} is about the ${FRUIT[i]} tree) Tj 0 -40 Td (A secret lies under it) Tj 0 -40 Td (Nobody eats a fruit alone) Tj ET"))
+    }
+    p.push("<< /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Length 21 >>\nstream\n0 0 16 16 re 3 w S   \nendstream")
+    p.push("<< /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Length 1 >>\nstream\n \nendstream")
+    bound(p)
+}
+
+/// A page with a large picture on it, and nothing pressed.
+priv fn heavy() -> str {
+    let side: u64 = 500
+    let hex: Vec<u8> = []
+    let seed: u64 = 7
+    let digits = "0123456789abcdef"
+    for y in 0..side { for x in 0..side {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+        for c in [(x / 2) % 256, (y / 2) % 256, seed / 65_536 % 64 + 90] { hex.push(digits.byte(c / 16)); hex.push(digits.byte(c % 16)) }
+    } }
+    hex.push('>')
+    let pic = std.text.from_utf8_lossy(hex)
+    bound(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /Resources << /XObject << /I 5 0 R >> >> /Contents 4 0 R >>", stream("500 0 0 500 0 0 cm /I Do"),
+        "<< /Type /XObject /Subtype /Image /Width $side /Height $side /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${pic.len()} >>\nstream\n$pic\nendstream"])
+}
+
+// ---------------------------------------------------------------- somebody at the keys
+
+/// Opens a file the way the window does, 1200 by 900.
+priv fn at(path: str, store: str) -> Run needs { std.sys.Fs, leaf.Mac } {
+    let r = Run { s: tensei.new_session(), desk: leaf.Desk {} }
+    r.s.store = store.clone()
+    r.s.room = tensei.box(0.0, 40.0, 1200.0, 814.0)
+    r.s.open([path.clone()])
+    r.rest()
+    r
+}
+priv fn Run.rest(mut r: Run) needs { std.sys.Fs, leaf.Mac } {
+    r.s.fit()
+    for v in mut r.s.views { let _ = v.tick(1.0, false) }
+    r.s.work_now(mut r.desk)
+}
+priv fn Run.keys(mut r: Run, t: str) needs { std.sys.Fs, leaf.Mac } { for k in tensei.keys_of(t) { r.s.press(k); r.s.measure(); r.rest() } }
+/// The words on a page of a file, read afresh.
+priv fn words(path: str, page: u64) -> str needs { leaf.Mac } { let d = leaf.Desk {}; let t = d.text(leaf.File { path: path.clone() }, page); let out = t.said(0, t.units.len()); d.close(); out }
+priv fn olds(path: str, page: u64) -> Vec<leaf.Old> needs { leaf.Mac } { let d = leaf.Desk {}; let t = d.text(leaf.File { path: path.clone() }, page); let out = t.olds.clone(); d.close(); out }
+/// How many dots of the first page are dark.
+priv fn look(path: str) -> u64 needs { leaf.Mac } {
+    let d = leaf.Desk {}
+    let f = leaf.File { path: path.clone() }
+    let g = d.facts(f).pages[0]
+    let n: u64 = 0
+    if d.draw(f, leaf.Sheet {}, g, leaf.Look { w: 612, h: 792, k: 1.0 }) is .Some(i) { for k in 0..i.pixels.len() / 4 { if i.pixels[k * 4 + 1] < 100 { n += 1 } } }
+    d.close()
+    n
+}
+priv fn pages(path: str) -> u64 needs { leaf.Mac } { let d = leaf.Desk {}; let n = d.facts(leaf.File { path: path.clone() }).pages.len(); d.close(); n }
+priv fn count(dir: str, end: str) -> u64 needs { std.sys.Fs } { let n: u64 = 0; for q in (try std.sys.Fs.list(dir)).ok() ?? [] { if q.name.ends_with(end) { n += 1 } }; n }
+
+test "a file is read with keys" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            std.sys.Fs.write_atomic("$dir/fruit.pdf", fruit())?
+            let r = at("$dir/fruit.pdf", "$dir/store")
+            assert r.s.docs[0].len() == 6
+            assert r.s.docs[0].facts.chapters.len() == 2
+            r.keys("3G"); assert r.s.page() == 2
+            r.keys("l"); assert r.s.page() == 3
+            r.keys("<c-o>"); assert r.s.page() == 0
+            r.keys("G"); assert r.s.page() == 5
+            r.keys("magg'a"); assert r.s.page() == 5
+            r.keys("gg]]"); assert r.s.page() == 2
+            r.keys("50%"); assert r.s.page() == 2 || r.s.page() == 3
+            r.keys("gg/fruit<enter>")
+            assert r.s.hits.len() == 6
+            r.keys("nn"); assert r.s.page() == 2
+            r.keys("ggfd"); assert r.s.page() == 3 || r.s.page() == 0
+        }?
+    }
+}
+
+test "marks are kept in the file, and the file as it was" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("vwwcworth it<enter>")
+            assert r.s.docs[0].dirty
+            r.keys("eA<enter><esc><esc><esc>")
+            r.keys(":w<enter>")
+            assert !r.s.docs[0].dirty
+            let all = olds(path, 0)
+            let glow = false
+            for q in all { if q.sort == "Highlight" && q.text == "worth it" { glow = true } }
+            assert glow
+            assert all.len() == 2
+            assert count("$dir/store/originals", ".pdf") == 1
+            // All of it can still be undone after it was written.
+            r.keys("uuu"); assert r.s.docs[0].sheets[0].marks.len() == 0
+            r.keys(":w<enter>"); assert olds(path, 0).len() == 0
+        }?
+    }
+}
+
+test "what is covered is gone" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            assert words(path, 1).contains("secret")
+            let r = at(path, "$dir/store")
+            r.keys("2G/secret<enter>nN<esc>")
+            r.keys("2GvjVX:w<enter>")
+            let t = words(path, 1)
+            assert !t.contains("secret")
+            assert t.contains("fruit alone")
+            assert words(path, 2).contains("secret")
+        }?
+    }
+}
+
+test "pages are cut, put back, turned and merged" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            std.sys.Fs.write_atomic("$dir/other.pdf", fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("Txxd"); assert r.s.docs[0].len() == 4
+            r.keys("Gp"); assert r.s.docs[0].len() == 6
+            r.keys("ggr:w<enter>")
+            assert words(path, 0).contains("cherry")
+            assert words(path, 4).contains("apple")
+            assert words(path, 5).contains("banana")
+            let d = leaf.Desk {}
+            assert d.facts(leaf.File { path: path.clone() }).pages[0].turn == 1
+            d.close()
+            r.keys("<esc>:merge $dir/other.pdf<enter>:w<enter>")
+            assert pages(path) == 12
+        }?
+    }
+}
+
+test "a form is filled in" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            assert r.s.docs[0].leaves[0].text.fields.len() == 2
+            r.keys("<tab>Gon<enter><tab><space><esc>:w<enter>")
+            let d = leaf.Desk {}
+            let t = d.text(leaf.File { path }, 0)
+            let said = ""
+            let tick = false
+            for f in t.fields { if f.name == "name" { said = f.text.clone() } else { tick = !f.text.is_empty() && f.text != "Off" } }
+            d.close()
+            assert said == "Gon"
+            assert tick
+        }?
+    }
+}
+
+test "an export is no larger than it may be" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/heavy.pdf"
+            std.sys.Fs.write_atomic(path, heavy())?
+            let r = at(path, "$dir/store")
+            // The name, then down to the size, one to the left is one's own, and what that is.
+            r.keys("gx")
+            assert r.s.mode is .Export
+            r.s.plan.size = 4
+            r.s.plan.own = "60 KB"
+            r.keys("<enter>")
+            let out: u64 = 0
+            for q in std.sys.Fs.list(dir)? { if q.name.ends_with(".pdf") && q.name != "heavy.pdf" { out = std.sys.Fs.stat("$dir/${q.name}")?.len } }
+            assert out > 0
+            assert out <= 60_000
+            r.keys(":w <40k<enter>")
+            assert std.sys.Fs.stat(path)?.len <= 40_000
+            assert std.sys.Fs.stat(path)?.mode.to_u64() & 0o777 == 0o644
+            // What can't be had leaves the file as it is.
+            let was = std.sys.Fs.read(path)?
+            r.keys(":w <1k<enter>")
+            assert r.s.bad
+            assert std.sys.Fs.read(path)? == was
+        }?
+    }
+}
+
+test "pages become pictures, and words" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            std.sys.Fs.write_atomic("$dir/fruit.pdf", fruit())?
+            let r = at("$dir/fruit.pdf", "$dir/store")
+            r.keys("gx"); r.s.plan.kind = 1; r.s.plan.which = 3; r.s.plan.some = "2-3, 6"; r.keys("<enter>")
+            assert count(dir, ".png") == 3
+            r.keys("gx"); r.s.plan.kind = 5; r.s.plan.which = 0; r.keys("<enter>")
+            assert count(dir, ".txt") == 1
+            r.keys("vwws:notes<enter>")
+            assert count(dir, ".md") == 1
+        }?
+    }
+}
+
+test "a photo of a signature loses its paper and is signed with" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            // A dark stroke on paper with a shadow over it.
+            let px: Vec<u8> = []
+            for y in 0..200u64 { for x in 0..400u64 { let ink = x > 60 && x < 340 && (y.to_f64() - 100.0 - (x.to_f64() * 0.05).sin() * 40.0).abs() < 4.0; let v = if ink { 30 } else { 235 - x / 8 }; px.push(v.to_u8()); px.push(v.to_u8()); px.push((v - 8).to_u8()); px.push(255) } }
+            std.sys.Fs.write("$dir/photo.png", leaf.encode(image.Image { w: 400, h: 200, pixels: px }, "png", 1.0))?
+            let r = at(path, "$dir/store")
+            let bare = look(path)
+            r.s.ink_from("$dir/photo.png")
+            r.rest()
+            assert r.s.signs.len() == 1
+            let i = leaf.decode(r.s.signs[0].path, 1000)
+            let .Some(q) = i else { assert false; return }
+            // Its corner can be seen through, and somewhere there is ink.
+            assert q.pixels[3] < 20
+            let dark = false
+            for k in 0..q.pixels.len() / 4 { if q.pixels[k * 4 + 3] > 200 { dark = true } }
+            assert dark
+            r.keys("eS<enter><enter>:w<enter>")
+            // It is drawn into the page, whose words stay words.
+            assert look(path) > bare + 100
+            assert words(path, 0).contains("apple")
+        }?
+    }
+}
+
+test "a part of a page becomes a picture" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            std.sys.Fs.write_atomic("$dir/fruit.pdf", fruit())?
+            let r = at("$dir/fruit.pdf", "$dir/store")
+            r.keys(":capture<enter>")
+            assert r.s.mode is .Snip
+            r.keys("LLJJ<enter>")
+            assert r.s.mode is .Studio
+            r.keys("go<enter>")
+            assert count(dir, ".png") == 1
+        }?
+    }
+}
+
+test "keys are recorded, played and made" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            std.sys.Fs.write_atomic("$dir/fruit.pdf", fruit())?
+            let r = at("$dir/fruit.pdf", "$dir/store")
+            r.keys("qalq"); assert r.s.page() == 1
+            r.keys("2@a"); assert r.s.page() == 3
+            r.keys(":map Z gg<enter>Z"); assert r.s.page() == 0
+            r.keys("<c-d>:vsplit<enter>"); assert r.s.views.len() == 2
+            r.keys("q"); assert r.s.views.len() == 1
+        }?
+    }
+}
+
+test "a file that changes is read again, and its place is remembered" {
+    provide { leaf.Mac, std.sys.Host, std.sys.FsSys } {
+        // Places in folders that are soon emptied aren't kept, so this one is beside the program.
+        let base = "${std.sys.cwd() ?? "."}/out"
+        std.sys.Fs.make_dir_all(base)?
+        std.r#test.with_temp_dir_in(base, "tensei") { dir =>
+            let path = "$dir/a.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            let r = at(path, "$dir/store")
+            r.keys("4G:qa!<enter>")
+            assert r.s.quit
+            let s = tensei.new_session()
+            assert s.read_state("$dir/store")
+            let again = Run { s: move s, desk: leaf.Desk {} }
+            again.s.room = tensei.box(0.0, 40.0, 1200.0, 814.0)
+            again.s.open([path.clone()])
+            again.rest()
+            assert again.s.page() == 3
+            std.sys.Fs.write_atomic(path, heavy())?
+            again.s.tend()
+            again.rest()
+            assert again.s.docs[0].len() == 1
+        }?
+    }
+}

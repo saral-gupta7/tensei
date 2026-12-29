@@ -1,0 +1,765 @@
+/// Choosing words, marking them, drawing on pages, and what is gone to by typing letters.
+namespace tensei
+
+/// What the pointer holds on to between going down and coming up.
+@derive(Copy, Eq)
+pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Link(u64) }
+
+@derive(Copy, Eq)
+pub enum Poke { Down, Move, Up }
+
+// ---------------------------------------------------------------- places in a file
+
+/// Which page page `p` of file `f` is by now.
+fn Doc.sheet_of(d: Doc, f: u64, p: u64) -> Option<u64> { for i in 0..d.sheets.len() { if d.sheets[i].file == f && d.sheets[i].page == p { return .Some(i) } }; .None }
+
+/// How far down page `i` a height on it is, in parts of the page.
+fn Doc.down(d: Doc, i: u64, y: f64) -> f64 {
+    if y < 0.0 { return 0.0 }
+    let g = d.geo(i)
+    let (_, h) = g.size()
+    clampf(g.seen(leaf.p2(g.x, y)).y / std.f64.max(h, 1.0), 0.0, 1.0)
+}
+
+/// Goes to page `p`, and remembers where one was.
+pub fn Session.go_page(mut s: Session, p: u64) { s.go_stop(Stop { page: p }) }
+pub fn Session.go_stop(mut s: Session, q: Stop) {
+    if s.here() is .Some((v, d)) { s.views[v].mark_way(); s.views[v].aim(Stop { page: std.num.min(q.page, s.docs[d].len() - 1), down: q.down }); s.fit(); s.rev += 1 }
+}
+
+/// Brings something on a page into sight.
+pub fn Session.bring(mut s: Session, p: u64, a: leaf.Area) { if s.here() is .Some((v, d)) { s.views[v].bring(s.docs[d], p, a); s.fit(); s.rev += 1 } }
+
+pub fn Session.go_link(mut s: Session, l: leaf.Link) {
+    if !l.url.is_empty() { s.asks.push(.Open(l.url.clone())); return }
+    let .Some((_, d)) = s.here() else { return }
+    if s.docs[d].sheet_of(0, l.page) is .Some(p) { let y = s.docs[d].down(p, l.y); s.go_stop(Stop { page: p, down: y }) } else { s.say("That page isn’t in the file any more") }
+}
+
+/// Which chapter page `p` is in.
+pub fn Session.chapter_at(s: Session, d: u64, p: u64) -> Option<u64> {
+    let out: Option<u64> = .None
+    for i in 0..s.docs[d].facts.chapters.len() { if s.docs[d].sheet_of(0, s.docs[d].facts.chapters[i].page) is .Some(q) { if q <= p { out = .Some(i) } } }
+    out
+}
+pub fn Session.go_chapter(mut s: Session, i: u64) {
+    let .Some((_, d)) = s.here() else { return }
+    if i >= s.docs[d].facts.chapters.len() { return }
+    let c = s.docs[d].facts.chapters[i].clone()
+    if s.docs[d].sheet_of(0, c.page) is .Some(p) { let y = s.docs[d].down(p, c.y); s.go_stop(Stop { page: p, down: y }) }
+}
+pub fn Session.step_chapter(mut s: Session, by: i64) {
+    let .Some((v, d)) = s.here() else { return }
+    let n = s.docs[d].facts.chapters.len()
+    if n == 0 { s.say("This file has no chapters"); return }
+    let at = s.views[v].stop()
+    let best: Option<u64> = .None
+    for i in 0..n {
+        let c = s.docs[d].facts.chapters[i].clone()
+        let .Some(p) = s.docs[d].sheet_of(0, c.page) else { continue }
+        let y = s.docs[d].down(p, c.y)
+        if by > 0 { if p > at.page || p == at.page && y > at.down + 0.03 { best = .Some(i); break } }
+        else if p < at.page || p == at.page && y < at.down - 0.03 { best = .Some(i) }
+    }
+    if best is .Some(i) { s.go_chapter(i); s.say(s.docs[d].facts.chapters[i].name) }
+}
+
+// ---------------------------------------------------------------- letters to go by
+
+const LETTERS: str = "asdfghjklqwertyuiopzxcvbnm"
+
+pub fn Session.begin_hints(mut s: Session) {
+    if s.here() is .None { return }
+    s.make_hints()
+    s.line = Line {}
+    if s.hints.len() == 0 { s.say("Nothing to follow here"); return }
+    s.mode = .Hints
+    s.rev += 1
+}
+
+fn Session.make_hints(mut s: Session) {
+    let .Some((v, d)) = s.here() else { return }
+    let all: Vec<Hint> = []
+    let room = box(0.0, 0.0, s.views[v].w, s.views[v].h)
+    for (p, _) in s.views[v].seen(0.0) {
+        let .Some(n) = s.docs[d].leaf_at(p) else { continue }
+        for l in s.docs[d].leaves[n].text.links {
+            let r = s.views[v].room_of(s.docs[d], p, l.at)
+            if r.meet(room).w < 2.0 || r.meet(room).h < 2.0 { continue }
+            // One link over two lines is one place to go.
+            let twin = false
+            if all.len() > 0 { if all[all.len() - 1].link is .Some(o) { twin = all[all.len() - 1].page == p && o.url == l.url && o.page == l.page && o.y == l.y && (l.at.y - o.at.y).abs() < 30.0 } }
+            if !twin { all.push(Hint { word: "", page: p, at: l.at, link: .Some(l.clone()) }) }
+        }
+        for f in s.docs[d].leaves[n].text.fields { let r = s.views[v].room_of(s.docs[d], p, f.place).meet(room); if r.w > 2.0 && r.h > 2.0 { all.push(Hint { word: "", page: p, at: f.place, field: .Some(f.clone()) }) } }
+    }
+    let n = all.len()
+    let m = LETTERS.len()
+    for i in 0..n {
+        all[i].word = if n <= m { LETTERS[i..i + 1].clone() } else { let a = std.num.min(i / m, m - 1); let b = i % m; "${LETTERS[a..a + 1]}${LETTERS[b..b + 1]}" }
+    }
+    s.hints = move all
+}
+
+fn Session.hint_key(mut s: Session, k: Key) {
+    if k.ch == RUBOUT { s.line.rub(); s.rev += 1; return }
+    if k.ch < 32 || k.ch >= 127 || k.ctrl { s.mode = .Read; s.hints = []; s.line = Line {}; s.rev += 1; return }
+    s.line.put(std.text.from_scalar(k.ch).lower())
+    let t = s.line.text.clone()
+    let any = false
+    for h in s.hints.clone() {
+        if h.word == t { s.mode = .Read; s.hints = []; s.line = Line {}; s.rev += 1; s.follow(h); return }
+        if h.word.starts_with(t) { any = true }
+    }
+    if !any { s.mode = .Read; s.hints = []; s.line = Line {} }
+    s.rev += 1
+}
+
+fn Session.follow(mut s: Session, h: Hint) { if h.link is .Some(l) { s.go_link(l) } else if h.field is .Some(f) { s.fill(h.page, f) } }
+
+// ---------------------------------------------------------------- forms
+
+/// What is in a field by now.
+pub fn Session.filled(s: Session, d: u64, p: u64, f: leaf.Field) -> str { for q in s.docs[d].sheets[p].fills { if q.at == f.at { return q.text.clone() } }; f.text.clone() }
+
+fn Session.put_in(mut s: Session, p: u64, at: u64, t: str) {
+    let .Some((_, d)) = s.here() else { return }
+    s.docs[d].keep()
+    let next: Vec<leaf.Fill> = []
+    for q in s.docs[d].sheets[p].fills { if q.at != at { next.push(q.clone()) } }
+    next.push(leaf.Fill { at, text: t.clone() })
+    s.docs[d].sheets[p].fills = move next
+    s.rev += 1
+}
+
+pub fn Session.fill(mut s: Session, p: u64, f: leaf.Field) {
+    let .Some((_, d)) = s.here() else { return }
+    let now = s.filled(d, p, f)
+    s.field_at = .Some((p, f.at))
+    s.bring(p, f.place)
+    match f.kind {
+        1 => s.put_in(p, f.at, if now.is_empty() { "1" } else { "" })
+        2 => {
+            let k: u64 = 0
+            for i in 0..f.ways.len() { if f.ways[i] == now { k = i + 1 } }
+            if f.ways.len() > 0 { s.put_in(p, f.at, f.ways[k % f.ways.len()]) }
+        }
+        _ => { s.cover(.Note); s.note_for = .Field(p, f.at); s.line = Line.of(now) }
+    }
+}
+
+/// The next field of the form, or the one before.
+pub fn Session.next_field(mut s: Session, by: i64) {
+    let .Some((_, d)) = s.here() else { return }
+    let all: Vec<(u64, leaf.Field)> = []
+    for p in 0..s.docs[d].len() { if s.docs[d].leaf_at(p) is .Some(n) { for f in s.docs[d].leaves[n].text.fields { all.push((p, f.clone())) } } }
+    if all.len() == 0 { s.say("There is nothing to fill in here"); return }
+    // From the top left of each page on, as one reads.
+    let docs = s.docs[d].clone()
+    all.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { let g = docs.geo(a.0); let x = g.seen_area(a.1.place); let y = g.seen_area(b.1.place); if (x.y - y.y).abs() > 6.0 { by_size(x.y, y.y) } else { by_size(x.x, y.x) } } }
+    let to: u64 = 0
+    let here = s.page()
+    if s.field_at is .Some((p, at)) { for i in 0..all.len() { if all[i].0 == p && all[i].1.at == at { to = round_by(i, by, all.len()) } } }
+    else { for i in 0..all.len() { if all[i].0 >= here { to = i; break } } }
+    let (p, f) = all[to].clone()
+    // Something that is ticked is only gone to: ticking it is for Space.
+    if f.kind == 0 { s.fill(p, f) } else { if s.over() { s.uncover() }; s.field_at = .Some((p, f.at)); s.bring(p, f.place) }
+}
+
+/// Enter or Space on the field one is at.
+fn Session.use_field(mut s: Session, written: bool) -> bool {
+    let .Some((_, d)) = s.here() else { return false }
+    let .Some((p, at)) = s.field_at else { return false }
+    if s.docs[d].leaf_at(p) is .Some(n) { for f in s.docs[d].leaves[n].text.fields.clone() { if f.at == at && (written || f.kind != 0) { s.fill(p, f); return true } } }
+    false
+}
+
+// ---------------------------------------------------------------- choosing words
+
+pub fn Sel.lo(q: Sel) -> Spot2 { if q.from.page < q.to.page || q.from.page == q.to.page && q.from.i <= q.to.i { q.from } else { q.to } }
+pub fn Sel.hi(q: Sel) -> Spot2 { if q.from.page < q.to.page || q.from.page == q.to.page && q.from.i <= q.to.i { q.to } else { q.from } }
+
+/// The letters of page `p` that are chosen.
+pub fn Session.chosen_on(s: Session, d: u64, p: u64) -> Option<(u64, u64)> {
+    let .Some(q) = s.sel else { return .None }
+    let (lo, hi) = (q.lo(), q.hi())
+    if p < lo.page || p > hi.page { return .None }
+    let .Some(n) = s.docs[d].leaf_at(p) else { return .None }
+    let len = s.docs[d].leaves[n].text.units.len()
+    if len == 0 { return .None }
+    let a = if p == lo.page { std.num.min(lo.i, len - 1) } else { 0 }
+    let b = if p == hi.page { std.num.min(hi.i + 1, len) } else { len }
+    if q.line { let (x, _) = line_of(s.docs[d].leaves[n].text, a); let (_, y) = line_of(s.docs[d].leaves[n].text, if b > 0 { b - 1 } else { 0 }); return .Some((x, y)) }
+    .Some((a, b))
+}
+
+pub fn Session.chosen_text(s: Session) -> str {
+    let .Some((_, d)) = s.here() else { return "" }
+    let .Some(q) = s.sel else { return "" }
+    let out = ""
+    for p in q.lo().page..=q.hi().page { if s.chosen_on(d, p) is .Some((a, b)) { if s.docs[d].leaf_at(p) is .Some(n) { let t = s.docs[d].leaves[n].text.said(a, b); out = if out.is_empty() { t } else { "$out\n$t" } } } }
+    out
+}
+
+/// Text the way it was meant: a line that was only broken by the page goes on, and words cut in two are whole again.
+pub fn flowing(t: str) -> str {
+    let out = ""
+    for l in t.split("\n") {
+        let w = l.trim()
+        if w.is_empty() { continue }
+        if out.is_empty() { out = w.clone() }
+        else if out.ends_with("-") && out.len() > 2 && w.byte(0) >= 'a' && w.byte(0) <= 'z' { out = "${out[..out.len() - 1]}$w" }
+        else { out = "$out $w" }
+    }
+    out
+}
+
+pub fn Session.begin_select(mut s: Session, line: bool) {
+    let .Some((v, d)) = s.here() else { return }
+    let at: Option<Spot2> = .None
+    let end: Option<Spot2> = .None
+    // What was just found, if it can be seen.
+    if s.hits.len() > 0 && s.find_doc == s.docs[d].id { let h = s.hits[std.num.min(s.hit, s.hits.len() - 1)]; for (p, _) in s.views[v].seen(0.0) { if p == h.page { at = .Some(Spot2 { page: p, i: h.a }); end = .Some(Spot2 { page: p, i: h.b - 1 }) } } }
+    if at is .None {
+        for (p, b) in s.views[v].seen(0.0) {
+            let .Some(n) = s.docs[d].leaf_at(p) else { continue }
+            for i in 0..s.docs[d].leaves[n].text.boxes.len() {
+                let q = s.docs[d].leaves[n].text.boxes[i]
+                if q.w <= 0.0 { continue }
+                let r = s.views[v].room_of(s.docs[d], p, q)
+                // Words that stand on their side, as in a margin, aren't where one begins to read.
+                if r.y >= 4.0 && r.y + r.h < s.views[v].h && s.docs[d].leaves[n].text.lies(s.docs[d].geo(p), i) { at = .Some(Spot2 { page: p, i }); break }
+            }
+            let _ = b
+            if at is .Some(_) { break }
+        }
+    }
+    let .Some(a) = at else { s.say(if s.docs[d].leaves.len() == 0 { "Still reading" } else { "There are no words here. go reads them from the picture" }); return }
+    s.sel = .Some(Sel { from: a, to: end ?? a, line })
+    s.sel_x = -1.0
+    s.mode = .Select
+    s.rev += 1
+}
+
+/// Moves the end of what is chosen by one of the motions. Past the end of a page the next one goes on.
+fn Session.sel_by(mut s: Session, ch: u32, times: u64) {
+    let .Some((_, d)) = s.here() else { return }
+    let .Some(q) = s.sel else { return }
+    let at = q.to
+    for _ in 0..times {
+        let .Some(n) = s.docs[d].leaf_at(at.page) else { break }
+        let len = s.docs[d].leaves[n].text.units.len()
+        if len == 0 { break }
+        let back = ch == 'h' || ch == 'b' || ch == 'k' || ch == '(' || ch == '{'
+        let i = at.i
+        let sideways = ch != 'j' && ch != 'k'
+        if sideways { s.sel_x = -1.0 }
+        let to: Option<u64> = {
+            let t: view leaf.Text = s.docs[d].leaves[n].text
+            if s.sel_x < 0.0 && !sideways { s.sel_x = t.boxes[std.num.min(i, len - 1)].x }
+            match ch {
+                'l' => { let k = i + 1; while k < len && t.boxes[k].w <= 0.0 { k += 1 }; if k < len { .Some(k) } else { .None } }
+                'h' => { if i == 0 { .None } else { let k = i - 1; while k > 0 && t.boxes[k].w <= 0.0 { k -= 1 }; .Some(k) } }
+                'w' => { let k = word_on(t, i); if k < len { .Some(k) } else { .None } }
+                'e' => { let k = word_end(t, i); if k < len { .Some(k) } else { .None } }
+                'b' => word_back(t, i)
+                'j' => line_by(t, i, true, s.sel_x)
+                'k' => line_by(t, i, false, s.sel_x)
+                // Up to the end of the sentence, and of the next when one is there already.
+                ')' => { let (_, b) = said_at(t, i); if b > i + 1 { .Some(b - 1) } else { let k = said_on(t, i); if k >= len { .None } else { let (_, e) = said_at(t, k); .Some(std.num.max(e, 1) - 1) } } }
+                '(' => said_back(t, i)
+                '}' => { let (_, b) = part_at(t, i); if b > i + 1 { .Some(b - 1) } else { let k = part_on(t, i); if k >= len { .None } else { let (_, e) = part_at(t, k); .Some(std.num.max(e, 1) - 1) } } }
+                '{' => part_back(t, i)
+                '0' | '^' => { let (a, _) = line_of(t, i); .Some(seen_from(t, a)) }
+                '$' => { let (_, b) = line_of(t, i); .Some(if b > 0 { b - 1 } else { 0 }) }
+                'G' => .Some(len - 1)
+                _ => .Some(0)
+            }
+        }
+        if to is .Some(k) { at.i = k; continue }
+        // On to the next page, or the one before.
+        let next = if back { if at.page == 0 { break }; at.page - 1 } else { if at.page + 1 >= s.docs[d].len() { break }; at.page + 1 }
+        let .Some(m) = s.docs[d].leaf_at(next) else { s.need_text(d, next); break }
+        let long = s.docs[d].leaves[m].text.units.len()
+        if long == 0 { break }
+        at = Spot2 { page: next, i: if back { long - 1 } else { seen_from(s.docs[d].leaves[m].text, 0) } }
+    }
+    s.sel = .Some(Sel { to: at, ..q })
+    s.see_letter(d, at)
+    s.rev += 1
+}
+
+fn Session.need_text(mut s: Session, d: u64, p: u64) {
+    let k = s.docs[d].text_key(p)
+    let mark = std.hash.xxh64("t${s.docs[d].id}", k)
+    if s.docs[d].leaf_at(p) is .Some(_) || s.out.contains(mark) { return }
+    s.out.push(mark)
+    s.queue.push(.Text { doc: s.docs[d].id, key: k, file: s.docs[d].file(p), page: s.docs[d].sheets[p].page })
+}
+
+fn Session.see_letter(mut s: Session, d: u64, q: Spot2) { if s.docs[d].leaf_at(q.page) is .Some(n) { if q.i < s.docs[d].leaves[n].text.boxes.len() { let b = s.docs[d].leaves[n].text.boxes[q.i]; if b.w > 0.0 { s.bring(q.page, b) } } } }
+
+/// The word, sentence or paragraph the choice is in.
+fn Session.sel_whole(mut s: Session, what: u32) {
+    let .Some((_, d)) = s.here() else { return }
+    let .Some(q) = s.sel else { return }
+    let .Some(n) = s.docs[d].leaf_at(q.to.page) else { return }
+    let (a, b) = { let t: view leaf.Text = s.docs[d].leaves[n].text; match what { 'w' => word_at(t, q.to.i), 's' => said_at(t, q.to.i), _ => part_at(t, q.to.i) } }
+    if b > a { s.sel = .Some(Sel { from: Spot2 { page: q.to.page, i: a }, to: Spot2 { page: q.to.page, i: b - 1 }, line: false }); s.rev += 1 }
+}
+
+fn Session.leave_select(mut s: Session) { s.sel = .None; if s.mode is .Select { s.mode = .Read }; s.rev += 1 }
+
+/// Puts a mark on what is chosen. Says where the last one of them is.
+pub fn Session.mark_sel(mut s: Session, sort: leaf.Sort) -> Option<(u64, u64)> {
+    let .Some((_, d)) = s.here() else { return .None }
+    let .Some(q) = s.sel else { return .None }
+    let put: Vec<(u64, leaf.Mark)> = []
+    let tint = HUES[if sort is .Glow { s.hue_glow } else { s.hue_line }]
+    for p in q.lo().page..=q.hi().page {
+        if s.chosen_on(d, p) is .Some((a, b)) { if s.docs[d].leaf_at(p) is .Some(n) {
+            let areas = s.docs[d].leaves[n].text.strips(a, b)
+            if areas.len() > 0 { let quote = flowing(s.docs[d].leaves[n].text.said(a, b)); put.push((p, leaf.Mark { sort, areas, tint, quote })) }
+        } }
+    }
+    if put.len() == 0 { return .None }
+    s.docs[d].keep()
+    let last: Option<(u64, u64)> = .None
+    for (p, m) in put { s.docs[d].sheets[p].marks.push(m.clone()); last = .Some((p, s.docs[d].sheets[p].marks.len() - 1)) }
+    s.leave_select()
+    s.list_notes()
+    last
+}
+
+// ---------------------------------------------------------------- marks
+
+pub fn Session.mark_at(s: Session, d: u64, p: u64, at: leaf.P2) -> Option<u64> {
+    let n = s.docs[d].sheets[p].marks.len()
+    for k in 0..n {
+        let i = n - 1 - k
+        let m = s.docs[d].sheets[p].marks[i].clone()
+        let near = false
+        match m.sort {
+            .Pen | .Arrow => for l in m.lines { for j in 1..l.len() { if off_line(at, l[j - 1], l[j]) < 5.0 + m.size { near = true } } }
+            .Frame => for a in m.areas { if a.grow(5.0).holds(at) && !a.grow(-5.0).holds(at) { near = true } }
+            _ => { for a in m.areas { if a.grow(1.0).holds(at) { near = true } }; if m.areas.len() == 0 { near = m.bounds().holds(at) } }
+        }
+        if near { return .Some(i) }
+    }
+    .None
+}
+fn off_line(p: leaf.P2, a: leaf.P2, b: leaf.P2) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let n = dx * dx + dy * dy
+    let t = if n > 0.0 { clampf(((p.x - a.x) * dx + (p.y - a.y) * dy) / n, 0.0, 1.0) } else { 0.0 }
+    p.gap(leaf.p2(a.x + dx * t, a.y + dy * t))
+}
+
+fn Session.picked_there(s: Session) -> Option<(u64, u64, u64)> { let .Some((_, d)) = s.here() else { return .None }; let .Some((p, i)) = s.picked else { return .None }; if p < s.docs[d].len() { if i < s.docs[d].sheets[p].marks.len() { return .Some((d, p, i)) } }; .None }
+
+pub fn Session.begin_edit(mut s: Session) { if s.here() is .None { return }; s.sel = .None; s.mode = .Edit; s.tool = .None; s.picked = .None; s.rev += 1 }
+
+pub fn Session.pick_tool(mut s: Session, t: leaf.Sort) {
+    if s.here() is .None { return }
+    if t is .Sign { s.sign_at = 0; if s.mode is .Read | .Select { s.mode = .Edit; s.sel = .None }; s.cover(.Sign); if s.signs.len() == 0 { s.pad = .Some([]) } else { s.pad = .None }; return }
+    s.sel = .None
+    s.mode = .Edit
+    s.picked = .None
+    s.tool = if s.tool is .Some(o) && o == t { .None } else { .Some(t) }
+    s.rev += 1
+}
+
+/// The colour a tool draws in now.
+pub fn Session.hue_of(s: Session, t: leaf.Sort) -> u64 { match t { .Glow => s.hue_glow, .Text | .Sign => s.hue_text, _ => s.hue_line } }
+
+fn Session.new_mark(s: Session, t: leaf.Sort, turn: u64) -> leaf.Mark { leaf.Mark { sort: t, tint: HUES[s.hue_of(t)], size: if t is .Text { s.letters } else { s.thick }, turn } }
+
+/// Gives the picked mark another colour, or what will be drawn next.
+pub fn Session.dye(mut s: Session, h: u64) {
+    if h >= HUES.len() { return }
+    let sort: leaf.Sort = if s.picked_there() is .Some((d, p, i)) { s.docs[d].keep(); s.docs[d].sheets[p].marks[i].tint = HUES[h]; s.docs[d].sheets[p].marks[i].sort } else if s.tool is .Some(t) { t } else if s.mode is .Select { .Glow } else { .Pen }
+    match sort { .Glow => s.hue_glow = h, .Text | .Sign => s.hue_text = h, _ => s.hue_line = h }
+    s.rev += 1
+}
+
+pub fn Session.shift_mark(mut s: Session, dx: f64, dy: f64, fresh: bool) {
+    if s.picked_there() is .Some((d, p, i)) {
+        if fresh { s.docs[d].keep() } else { s.docs[d].rev += 1; s.docs[d].dirty = true }
+        // Keys mean the page as it is seen.
+        let g = s.docs[d].geo(p)
+        let a = g.real(leaf.p2(0.0, 0.0))
+        let b = g.real(leaf.p2(dx, dy))
+        let m = s.docs[d].sheets[p].marks[i].moved(b.x - a.x, b.y - a.y)
+        s.docs[d].sheets[p].marks[i] = m
+        s.rev += 1
+    }
+}
+pub fn Session.grow_mark(mut s: Session, k: f64) {
+    if s.picked_there() is .Some((d, p, i)) {
+        s.docs[d].keep()
+        let m = s.docs[d].sheets[p].marks[i].scaled(k)
+        if m.sort is .Text { s.letters = m.size }
+        s.docs[d].sheets[p].marks[i] = m
+        s.unmeasured()
+    } else if s.tool is .Some(.Text) { s.letters = clampf(s.letters * k, 6.0, 90.0); s.say("Letters of ${tenth(s.letters)}") } else { s.thicker(k) }
+    s.rev += 1
+}
+pub fn Session.thicker(mut s: Session, k: f64) {
+    s.thick = clampf(s.thick * k, 0.4, 14.0)
+    if s.picked_there() is .Some((d, p, i)) {
+        let m = s.docs[d].sheets[p].marks[i].clone()
+        if m.sort is .Pen | .Arrow | .Frame { s.docs[d].keep(); m.size = clampf(m.size * k, 0.4, 14.0); if m.sort is .Arrow && m.lines.len() > 0 { let l = m.lines[0].clone(); if l.len() > 1 { m.lines = leaf.arrow(l[0], l[l.len() - 1], m.size) } }; s.docs[d].sheets[p].marks[i] = m }
+    }
+    s.say("${tenth(s.thick)} points thick")
+}
+pub fn Session.rub_mark(mut s: Session) { if s.picked_there() is .Some((d, p, i)) { s.docs[d].keep(); let _ = s.docs[d].sheets[p].marks.try_remove(i); s.picked = .None; s.list_notes(); s.rev += 1 } }
+
+/// The next mark in the file, from the one that is picked or from the page one is on.
+fn Session.pick_next(mut s: Session, by: i64) {
+    let .Some((_, d)) = s.here() else { return }
+    let all: Vec<(u64, u64)> = []
+    for p in 0..s.docs[d].len() { for i in 0..s.docs[d].sheets[p].marks.len() { all.push((p, i)) } }
+    if all.len() == 0 { s.say("Nothing has been drawn yet"); return }
+    let here = s.page()
+    let to: u64 = 0
+    if s.picked is .Some(q) { for i in 0..all.len() { if all[i] == q { to = round_by(i, by, all.len()) } } } else { for i in 0..all.len() { if all[i].0 >= here { to = i; break } } }
+    s.pick(all[to].0, all[to].1)
+}
+pub fn Session.pick(mut s: Session, p: u64, i: u64) {
+    let .Some((_, d)) = s.here() else { return }
+    s.picked = .Some((p, i))
+    s.tool = .None
+    s.mode = .Edit
+    let b = s.docs[d].sheets[p].marks[i].bounds()
+    s.bring(p, b)
+}
+
+/// Puts something of the chosen kind in the middle of what is seen, to be moved from there.
+fn Session.put_middle(mut s: Session, t: leaf.Sort) {
+    let .Some((v, d)) = s.here() else { return }
+    let p = s.views[v].near(s.views[v].w * 0.5, s.views[v].h * 0.45)
+    let g = s.docs[d].geo(p)
+    let mid = g.seen(s.views[v].real(s.docs[d], p, s.views[v].w * 0.5, s.views[v].h * 0.45))
+    let m = s.new_mark(t, g.turn)
+    match t {
+        .Arrow => m.lines = leaf.arrow(g.real(leaf.p2(mid.x - 50.0, mid.y + 26.0)), g.real(leaf.p2(mid.x + 50.0, mid.y - 26.0)), m.size)
+        .Frame | .Hide => m.areas = [g.real_area(leaf.area(mid.x - 70.0, mid.y - 24.0, 140.0, 48.0))]
+        .Text => { s.begin_words(p, g.real(mid)); return }
+        _ => { s.say("Draw with the pointer held down"); return }
+    }
+    s.add_mark(p, m)
+}
+
+fn Session.add_mark(mut s: Session, p: u64, m: leaf.Mark) {
+    let .Some((_, d)) = s.here() else { return }
+    s.docs[d].keep()
+    s.docs[d].sheets[p].marks.push(m.clone())
+    s.picked = .Some((p, s.docs[d].sheets[p].marks.len() - 1))
+    s.mode = .Edit
+    s.list_notes()
+    s.rev += 1
+}
+
+/// Words are to be written at a place: its top left is where the first letter goes.
+fn Session.begin_words(mut s: Session, p: u64, at: leaf.P2) {
+    let .Some((_, d)) = s.here() else { return }
+    let g = s.docs[d].geo(p)
+    let q = g.seen(at)
+    let m = s.new_mark(.Text, g.turn)
+    m.areas = [g.real_area(leaf.area(q.x, q.y - m.size * 0.6, 40.0, m.size * 1.3))]
+    s.add_mark(p, m)
+    s.fresh = true
+    s.cover(.Note)
+    s.note_for = .Words(p, s.docs[d].sheets[p].marks.len() - 1)
+    s.line = Line {}
+}
+
+/// Writes in the mark that is picked: its words, or its comment.
+pub fn Session.write_on(mut s: Session) {
+    if s.picked_there() is .Some((d, p, i)) {
+        let m = s.docs[d].sheets[p].marks[i].clone()
+        s.fresh = false
+        if m.sort is .Text { s.cover(.Note); s.note_for = .Words(p, i) } else if m.sort is .Glow | .Under | .Strike { s.cover(.Note); s.note_for = .Comment(p, i) } else { return }
+        s.line = Line.of(m.text.clone())
+        s.rev += 1
+    }
+}
+
+/// Keeps what was written, or lets go of it.
+pub fn Session.note_done(mut s: Session, keep: bool) needs { std.sys.Fs } {
+    let t = s.line.text.clone()
+    let what = s.note_for
+    s.uncover()
+    let .Some((_, d)) = s.here() else { return }
+    match what {
+        .Words(p, i) => {
+            if i >= s.docs[d].sheets[p].marks.len() { return }
+            if keep && !t.trim().is_empty() {
+                if !s.fresh { s.docs[d].keep() }
+                s.docs[d].sheets[p].marks[i].text = t
+                s.unmeasured()
+                s.docs[d].rev += 1
+            } else if s.fresh { let _ = s.docs[d].step_back(); s.picked = .None; if keep { s.tool = .None } } else if keep { s.picked = .Some((p, i)); s.rub_mark() }
+            s.fresh = false
+        }
+        .Comment(p, i) => if keep && i < s.docs[d].sheets[p].marks.len() { if !s.fresh { s.docs[d].keep() }; s.docs[d].sheets[p].marks[i].text = t; s.docs[d].rev += 1; s.fresh = false }
+        .Field(p, at) => if keep { s.put_in(p, at, t) }
+        .Place(p) => { let _ = p }
+        .Merge => if keep && !t.trim().is_empty() { s.merge(t.trim()) }
+    }
+    s.list_notes()
+    s.rev += 1
+}
+
+fn Session.unmeasured(mut s: Session) { s.to_measure = true }
+
+/// Finds out how much room written words take. Only the Mac knows how wide its letters are.
+pub fn Session.measure(mut s: Session) needs { leaf.Mac } {
+    if !s.to_measure { return }
+    s.to_measure = false
+    for d in 0..s.docs.len() { for p in 0..s.docs[d].sheets.len() { for i in 0..s.docs[d].sheets[p].marks.len() {
+        if !(s.docs[d].sheets[p].marks[i].sort is .Text) { continue }
+        let m = s.docs[d].sheets[p].marks[i].clone()
+        let (w, h) = leaf.room_for(m.text, m.size)
+        let g = leaf.Geo { turn: m.turn, ..s.docs[d].geo(p) }
+        let q = g.seen_area(m.areas[0])
+        s.docs[d].sheets[p].marks[i].areas = [g.real_area(leaf.area(q.x, q.y, w, h))]
+    } } }
+    s.rev += 1
+}
+
+/// All marks of the file, page by page, for the list of them.
+pub fn Session.list_notes(mut s: Session) {
+    let .Some(d) = s.di() else { s.notes = []; return }
+    let out: Vec<Note> = []
+    for p in 0..s.docs[d].len() {
+        let sh = s.docs[d].sheets[p].clone()
+        let g = s.docs[d].geo(p)
+        let page: Vec<Note> = []
+        if sh.file == 0 && sh.page < s.docs[d].olds.len() { for (o, quote) in s.docs[d].olds[sh.page] { if !sh.gone.contains(o.at) { page.push(Note { page: p, at: o.at, old: true, sort: old_word(o.sort), tint: o.tint, quote: quote.clone(), text: o.text.clone(), y: g.seen_area(o.place).y }) } } }
+        for i in 0..sh.marks.len() { let m = sh.marks[i].clone(); page.push(Note { page: p, at: i, old: false, sort: kind_word(m.sort), tint: m.tint, quote: m.quote.clone(), text: m.text.clone(), y: g.seen_area(m.bounds()).y }) }
+        page.sort_by { a, b => by_size(a.y, b.y) }
+        for n in page { out.push(n.clone()) }
+    }
+    s.notes = move out
+    if s.beside is .Some(.Notes) && s.side_at >= s.notes.len() { s.side_at = std.num.max(s.notes.len(), 1) - 1 }
+}
+fn old_word(t: str) -> str { match t { "StrikeOut" => "Strike out", "FreeText" => "Text", "Ink" => "Drawing", "Square" => "Frame", "Text" => "Note", _ => t.clone() } }
+
+/// Where a mark of the list is on its page.
+pub fn Session.note_area(s: Session, d: u64, n: Note) -> leaf.Area {
+    if !n.old { if n.at < s.docs[d].sheets[n.page].marks.len() { return s.docs[d].sheets[n.page].marks[n.at].bounds() }; return leaf.Area {} }
+    for (o, _) in s.docs[d].olds[s.docs[d].sheets[n.page].page] { if o.at == n.at { return o.place } }
+    leaf.Area {}
+}
+
+fn Session.rub_note(mut s: Session, i: u64) {
+    let .Some((_, d)) = s.here() else { return }
+    if i >= s.notes.len() { return }
+    let n = s.notes[i].clone()
+    s.docs[d].keep()
+    if n.old { s.docs[d].sheets[n.page].gone.push(n.at) } else { let _ = s.docs[d].sheets[n.page].marks.try_remove(n.at) }
+    s.picked = .None
+    s.list_notes()
+    s.rev += 1
+}
+
+/// The notes of a file as Markdown, chapter by chapter.
+pub fn Session.as_markdown(mut s: Session) -> str {
+    let .Some((_, d)) = s.here() else { return "" }
+    s.list_notes()
+    let title = if s.docs[d].facts.title.is_empty() { bare(s.docs[d].name) } else { s.docs[d].facts.title.clone() }
+    let out = "# $title\n"
+    let last: Option<u64> = .None
+    for n in s.notes {
+        let c = s.chapter_at(d, n.page)
+        if c is .Some(k) { if !(last is .Some(o) && o == k) { out = "$out\n## ${s.docs[d].facts.chapters[k].name}\n"; last = .Some(k) } }
+        if !n.quote.is_empty() { out = "$out\n> ${n.quote}\n>\n> Page ${n.page + 1}\n"; if !n.text.is_empty() { out = "$out\n${n.text}\n" } }
+        else if !n.text.is_empty() { out = "$out\n${n.text} (page ${n.page + 1})\n" }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the pointer
+
+/// The pointer on page `p`, at a place of it. `far` is how much of the page a finger's width is.
+pub fn Session.poke(mut s: Session, how: Poke, p: u64, at: leaf.P2, clicks: u32, add: bool, far: f64) needs { std.sys.Fs } {
+    let .Some((_, d)) = s.here() else { return }
+    if p >= s.docs[d].len() { return }
+    match how {
+        .Down => s.poke_down(d, p, at, clicks, add, far)
+        .Move => s.poke_move(d, p, at, add)
+        .Up => s.poke_up(d, p, at)
+    }
+}
+
+fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, add: bool, far: f64) {
+    s.from = at
+    s.moved = false
+    let g = s.docs[d].geo(p)
+    if s.mode is .Snip {
+        let q = g.seen(at)
+        if s.snip is .Some((o, a)) { if o == p && a.holds(q) { s.grab = .PartCarry; return } }
+        s.snip = .Some((p, leaf.Area { x: q.x, y: q.y }))
+        s.grab = .Part
+        s.rev += 1
+        return
+    }
+    if s.mode is .Edit {
+        if s.tool is .Some(t) {
+            match t {
+                .Pen => { let m = s.new_mark(t, g.turn); m.lines = [[at]]; s.draft = .Some((p, m)); s.grab = .Draw }
+                .Text => { if s.mark_at(d, p, at) is .Some(i) { if s.docs[d].sheets[p].marks[i].sort is .Text { s.picked = .Some((p, i)); s.write_on(); return } }; s.begin_words(p, at) }
+                _ => { s.draft = .Some((p, s.new_mark(t, g.turn))); s.grab = .Draw }
+            }
+            s.picked = if s.mode is .Note { s.picked } else { .None }
+            s.rev += 1
+            return
+        }
+        if s.mark_at(d, p, at) is .Some(i) { s.picked = .Some((p, i)); s.grab = .Carry; if clicks == 2 { s.grab = .None; s.write_on() }; s.rev += 1; return }
+        s.picked = .None
+        s.rev += 1
+        if clicks < 2 { return }
+        s.mode = .Read
+    }
+    if s.docs[d].leaf_at(p) is .None { return }
+    let n = s.docs[d].leaf_at(p) ?? 0
+    if clicks == 1 && !add {
+        for i in 0..s.docs[d].leaves[n].text.links.len() { if s.docs[d].leaves[n].text.links[i].at.holds(at) { s.grab = .Link(i); return } }
+        for f in s.docs[d].leaves[n].text.fields.clone() { if f.place.holds(at) { s.fill(p, f); return } }
+        if s.mark_at(d, p, at) is .Some(i) { if !(s.docs[d].sheets[p].marks[i].sort is .Glow | .Under | .Strike) { s.pick(p, i); s.grab = .Carry; return } }
+    }
+    let hit = letter_at(s.docs[d].leaves[n].text, at, far)
+    if hit is .None { hit = letter_at(s.docs[d].leaves[n].text, at, far * 14.0); if clicks > 1 { hit = .None } }
+    let .Some(i) = hit else { s.leave_select(); return }
+    let me = Spot2 { page: p, i }
+    if add { if s.sel is .Some(q) { s.sel = .Some(Sel { to: me, ..q }); s.grab = .Words(q.from); s.rev += 1; return } }
+    if clicks >= 2 { s.sel = .Some(Sel { from: me, to: me }); s.mode = .Select; s.sel_whole(if clicks == 2 { 'w' } else { 'p' }); s.grab = .None; return }
+    if s.sel is .Some(_) { s.leave_select() }
+    s.grab = .Words(me)
+}
+
+fn Session.poke_move(mut s: Session, d: u64, p: u64, at: leaf.P2, add: bool) {
+    if s.grab is .None { return }
+    if !s.moved && at.gap(s.from) < 2.0 { return }
+    let first = !s.moved
+    s.moved = true
+    let g = s.docs[d].geo(p)
+    match s.grab {
+        .Words(a) => {
+            let .Some(n) = s.docs[d].leaf_at(p) else { return }
+            let .Some(i) = letter_at(s.docs[d].leaves[n].text, at, 1.0e6) else { return }
+            s.sel = .Some(Sel { from: a, to: Spot2 { page: p, i } })
+            s.mode = .Select
+        }
+        .Draw => if s.draft is .Some((q, m0)) {
+            let m = m0.clone()
+            let at2 = if q == p { at } else { s.from }
+            match m.sort {
+                .Pen => if m.lines.len() > 0 { if add { let a = m.lines[0][0]; m.lines[0] = [a, at2] } else { m.lines[0].push(at2) } }
+                .Arrow => { let to = at2; if add { if (to.x - s.from.x).abs() > (to.y - s.from.y).abs() { to.y = s.from.y } else { to.x = s.from.x } }; m.lines = leaf.arrow(s.from, to, m.size) }
+                _ => m.areas = [leaf.area_of(s.from, at2)]
+            }
+            s.draft = .Some((q, m))
+            s.draws += 1
+        }
+        .Carry => if s.picked_there() is .Some((_, q, i)) {
+            if q != p { return }
+            if first { s.docs[d].keep() }
+            let m = s.docs[d].sheets[p].marks[i].moved(at.x - s.from.x, at.y - s.from.y)
+            s.docs[d].sheets[p].marks[i] = m
+            s.docs[d].rev += 1
+            s.from = at
+        }
+        .Part => { let a = g.seen(s.from); let b = g.seen(at); if s.snip is .Some((q, _)) { if q == p { s.snip = .Some((p, in_page(g, leaf.area_of(a, b)))) } } }
+        .PartCarry => { let a = g.seen(s.from); let b = g.seen(at); s.shift_part(b.x - a.x, b.y - a.y); s.from = at }
+        _ => ()
+    }
+    s.rev += 1
+}
+
+fn Session.poke_up(mut s: Session, d: u64, p: u64, at: leaf.P2) needs { std.sys.Fs } {
+    let was = s.grab
+    s.grab = .None
+    match was {
+        .Link(i) => if !s.moved { if s.docs[d].leaf_at(p) is .Some(n) { if i < s.docs[d].leaves[n].text.links.len() { let l = s.docs[d].leaves[n].text.links[i].clone(); if l.at.holds(at) { s.go_link(l) } } } }
+        .Draw => if s.draft is .Some((q, m0)) {
+            let m = m0.clone()
+            s.draft = .None
+            let small = m.sort is .Pen && !s.moved
+            if m.sort is .Pen { if m.lines[0].len() < 2 { let a = m.lines[0][0]; m.lines[0] = [a, leaf.p2(a.x + 0.4, a.y)] } else { m.lines[0] = leaf.smooth(m.lines[0]) } }
+            if !small && !s.moved { s.rev += 1; return }
+            s.add_mark(q, m)
+            // One goes on writing with a pen; what is drawn otherwise is likely to be moved next.
+            if m.sort is .Pen { s.picked = .None }
+        }
+        .Part => if !s.moved { s.snip = .None }
+        .Carry => if s.moved { s.list_notes() }
+        _ => ()
+    }
+    s.rev += 1
+}
+
+// ---------------------------------------------------------------- a part of a page
+
+fn in_page(g: leaf.Geo, a: leaf.Area) -> leaf.Area { let (w, h) = g.size(); a.meet(leaf.area(0.0, 0.0, w, h)) }
+
+pub fn Session.begin_snip(mut s: Session) {
+    let .Some((v, d)) = s.here() else { return }
+    s.sel = .None
+    s.picked = .None
+    s.mode = .Snip
+    if s.snip is .Some((p, _)) { let seen = false; for (q, _) in s.views[v].seen(0.0) { if q == p { seen = true } }; if seen { s.rev += 1; return } }
+    // Something to begin with, for the keys: the middle of what is seen.
+    let p = s.views[v].near(s.views[v].w * 0.5, s.views[v].h * 0.4)
+    let g = s.docs[d].geo(p)
+    let a = g.seen(s.views[v].real(s.docs[d], p, s.views[v].w * 0.5, s.views[v].h * 0.4))
+    let (w, _) = g.size()
+    s.snip = .Some((p, in_page(g, leaf.area(a.x - w * 0.3, a.y - w * 0.15, w * 0.6, w * 0.3))))
+    s.rev += 1
+}
+fn Session.shift_part(mut s: Session, dx: f64, dy: f64) {
+    let .Some((_, d)) = s.here() else { return }
+    if s.snip is .Some((p, a)) { let (w, h) = s.docs[d].geo(p).size(); s.snip = .Some((p, leaf.Area { x: clampf(a.x + dx, 0.0, std.f64.max(w - a.w, 0.0)), y: clampf(a.y + dy, 0.0, std.f64.max(h - a.h, 0.0)), ..a })); s.rev += 1 }
+}
+fn Session.size_part(mut s: Session, dx: f64, dy: f64) {
+    let .Some((_, d)) = s.here() else { return }
+    if s.snip is .Some((p, a)) { s.snip = .Some((p, in_page(s.docs[d].geo(p), leaf.Area { w: std.f64.max(a.w + dx, 8.0), h: std.f64.max(a.h + dy, 8.0), ..a }))); s.rev += 1 }
+}
+/// Has the part drawn, large, for the studio or the clipboard.
+pub fn Session.take_part(mut s: Session, copy: bool) {
+    let .Some((_, d)) = s.here() else { return }
+    let .Some((p, a)) = s.snip else { return }
+    if a.w < 3.0 || a.h < 3.0 { s.say("Draw round something first"); return }
+    let k = clampf(4200.0 / std.f64.max(a.w, a.h), 0.5, 4.0)
+    s.queue.push(.Shot { file: s.docs[d].file(p), sheet: s.docs[d].sheets[p].clone(), geo: s.docs[d].geo(p), look: leaf.Look { k, x: a.x * k, y: a.y * k, w: std.num.max((a.w * k).round().to_u64(), 1), h: std.num.max((a.h * k).round().to_u64(), 1) }, copy })
+    s.doing = "Drawing it…"
+    if copy { s.mode = .Read; s.snip = .None }
+    s.rev += 1
+}
+fn Session.snip_key(mut s: Session, k: Key) {
+    let n = if s.count.is_empty() { 1.0 } else { std.num.parse_f64(s.count) ?? 1.0 }
+    if k.ch >= '1' && k.ch <= '9' || k.ch == '0' && !s.count.is_empty() { s.count = "${s.count}${std.text.from_scalar(k.ch)}"; return }
+    s.count = ""
+    let q = 8.0 * n
+    match k.ch {
+        ESC | 'q' | 'x' => { s.mode = .Read; s.snip = .None; s.rev += 1 }
+        'h' | LEFT => s.shift_part(0.0 - q, 0.0)
+        'l' | RIGHT => s.shift_part(q, 0.0)
+        'k' | UP => s.shift_part(0.0, 0.0 - q)
+        'j' | DOWN => s.shift_part(0.0, q)
+        'H' => s.size_part(0.0 - q, 0.0)
+        'L' => s.size_part(q, 0.0)
+        'K' => s.size_part(0.0, 0.0 - q)
+        'J' => s.size_part(0.0, q)
+        32 => if s.here() is .Some((_, d)) { let p = s.page(); let (w, h) = s.docs[d].geo(p).size(); s.snip = .Some((p, leaf.area(0.0, 0.0, w, h))); s.rev += 1 }
+        'y' => s.take_part(true)
+        ENTER | 'e' => s.take_part(false)
+        _ => ()
+    }
+    if s.snip is .Some((p, a)) { if s.here() is .Some((_, d)) { if s.mode is .Snip && k.ch != 32 { s.bring(p, s.docs[d].geo(p).real_area(leaf.Area { h: std.f64.min(a.h, 200.0), ..a })) } } }
+}
+
+/// The tool in the hand, on a page and in the studio.
+pub fn Session.clone_marks(s: Session) -> (Option<leaf.Sort>, leaf.Sort) { (s.tool, s.studio.tool) }

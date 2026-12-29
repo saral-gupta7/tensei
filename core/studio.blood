@@ -1,0 +1,198 @@
+/// A part of a page made into a picture to show: drawn on, blurred, and set on a ground.
+namespace tensei
+
+pub struct Studio {
+    pub pic: Option<image.Image> = .None
+    /// Pixels to a point of the page it is from.
+    pub k: f64 = 1.0
+    pub marks: Vec<leaf.Mark> = []
+    past: Vec<Vec<leaf.Mark>> = []
+    pub tool: leaf.Sort = .Arrow
+    pub hue: u64 = 6
+    pub thick: f64 = 1.0
+    pub back: u64 = 0
+    pub pad: u64 = 0
+    pub corner: u64 = 0
+    pub lift: bool = true
+    pub kind: u64 = 0
+    pub draft: Option<leaf.Mark> = .None
+    /// What it looks like now, how large, and which change that is of.
+    pub shown: Option<image.Image> = .None
+    pub turn: u64 = 1
+    pub drawn: u64 = 0
+    asked: u64 = 0
+    pub picked: Option<u64> = .None
+    pub writing: bool = false
+}
+
+pub struct Ground { pub name: str, pub a: u32, pub b: u32 }
+/// What it can stand on. The first is the theme's own, and the last nothing at all.
+pub const GROUNDS: [Ground; 9] = [
+    Ground { name: "Theme", a: 0, b: 0 }
+    Ground { name: "Dusk", a: 0xff8a5c, b: 0x7a3fa0 }
+    Ground { name: "Sea", a: 0x6fd0f0, b: 0x2a5bd0 }
+    Ground { name: "Meadow", a: 0xd6ef8f, b: 0x3a9b7a }
+    Ground { name: "Petals", a: 0xffd3e0, b: 0xe57fae }
+    Ground { name: "Night", a: 0x3a4260, b: 0x10121c }
+    Ground { name: "Paper", a: 0xfaf6ee, b: 0xe8e0d0 }
+    Ground { name: "Snow", a: 0xffffff, b: 0xeef1f5 }
+    Ground { name: "None", a: 0, b: 0 }
+]
+pub const PADS: [f64; 5] = [0.0, 0.05, 0.09, 0.14, 0.2]
+pub const CORNERS: [f64; 4] = [0.0, 0.012, 0.024, 0.045]
+pub const PIC_KINDS: [str; 3] = ["png", "jpg", "heic"]
+
+fn Session.begin_studio(mut s: Session, i: image.Image, k: f64) {
+    let was = s.studio.clone()
+    s.studio = Studio { pic: .Some(i.clone()), k, back: was.back, pad: if was.turn > 1 { was.pad } else { 2 }, corner: if was.turn > 1 { was.corner } else { 2 }, lift: was.lift, kind: was.kind, turn: was.turn + 1, hue: was.hue }
+    s.mode = .Studio
+    s.rev += 1
+}
+
+/// How it is dressed, in its own pixels.
+pub fn Session.dressing(s: Session) -> leaf.Dress {
+    let .Some(p) = s.studio.pic else { return leaf.Dress {} }
+    let side = std.num.max(p.w, p.h).to_f64()
+    let t = THEMES[s.set.theme].clone()
+    let g = s.studio.back
+    let last = GROUNDS.len() - 1
+    let back: Option<(u32, u32)> = if s.studio.pad == 0 || g == last { .None } else if g == 0 { .Some((mix(t.low, 0xffffff, 0.12), t.high)) } else { .Some((GROUNDS[g].a, GROUNDS[g].b)) }
+    leaf.Dress { pad: side * PADS[s.studio.pad], corner: side * CORNERS[s.studio.corner], lift: if s.studio.lift && s.studio.pad > 0 { 1.0 } else { 0.0 }, back }
+}
+
+/// Asks for a new look at it when something was changed.
+pub fn Session.studio_wants(mut s: Session) -> Option<Job> {
+    // One at a time: while a pen moves, only its last place matters.
+    if !(s.base() is .Studio) || s.studio.asked == s.studio.turn || s.studio.asked > s.studio.drawn { return .None }
+    let .Some(p) = s.studio.pic.clone() else { return .None }
+    s.studio.asked = s.studio.turn
+    let k = std.f64.min(1800.0 / std.num.max(p.w, p.h).to_f64(), 1.0)
+    let marks = s.studio.marks.clone()
+    if s.studio.draft is .Some(m) { marks.push(m.clone()) }
+    .Some(.Dress { pic: p, marks, dress: s.dressing(), k, kind: "", to: "", turn: s.studio.turn })
+}
+
+fn Session.take_dressed(mut s: Session, pic: image.Image, turn: u64, to: str, why: str) needs { std.sys.Fs } {
+    if to == "copy" { s.asks.push(.CopyPic(pic.clone())); s.doing = ""; s.say("Copied, ${pic.w} × ${pic.h}"); return }
+    if !to.is_empty() { s.doing = ""; if why.is_empty() { s.say("Made ${s.short(to)}, ${pic.w} × ${pic.h}") } else { s.warn("Nothing was made: $why") }; return }
+    if turn >= s.studio.drawn { s.studio.shown = .Some(pic.clone()); s.studio.drawn = turn }
+}
+
+fn Session.studio_keep(mut s: Session) { s.studio.past.push(s.studio.marks.clone()); if s.studio.past.len() > 100 { let _ = s.studio.past.try_remove(0) } }
+fn Session.studio_new(mut s: Session) { s.studio.turn += 1; s.rev += 1 }
+
+/// How thick lines are on it, in its pixels: as on the page, or a little more on something large.
+fn Studio.line(q: Studio) -> f64 { let side = if q.pic is .Some(p) { std.num.max(p.w, p.h).to_f64() } else { 1000.0 }; std.f64.max(side * 0.0032, 2.0) * q.thick }
+
+/// Writes it into a file, or hands it to the clipboard.
+pub fn Session.studio_make(mut s: Session, copy: bool) needs { std.sys.Fs } {
+    let .Some(p) = s.studio.pic.clone() else { return }
+    let kind = PIC_KINDS[s.studio.kind].clone()
+    let stem = if s.di() is .Some(d) { bare(s.docs[d].name) } else { "Page" }
+    let page = if s.snip is .Some((q, _)) { q + 1 } else { 1 }
+    let to = if copy { "copy" } else { free_name(s.out_dir(), "$stem p$page", kind) }
+    s.doing = if copy { "Copying…" } else { "Making it…" }
+    // A name without a folder is the clipboard: nothing is written for it.
+    s.queue.push(.Dress { pic: p, marks: s.studio.marks.clone(), dress: s.dressing(), k: 1.0, kind, to, turn: 0 })
+    s.rev += 1
+}
+
+/// Where new files go: beside the PDF, unless nothing may be written there.
+pub fn Session.out_dir(s: Session) -> str { if s.di() is .Some(d) { folder_of(s.docs[d].path) } else { s.tilde.clone() } }
+
+pub fn Session.studio_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    if s.studio.writing {
+        match k.ch {
+            ESC | ENTER => { s.studio.writing = false; if s.studio.picked is .Some(i) { if i < s.studio.marks.len() { if s.studio.marks[i].text.trim().is_empty() { let _ = s.studio.marks.try_remove(i); s.studio.picked = .None } } }; s.line = Line {} }
+            _ => { if !s.line.key(k) { return }; if s.studio.picked is .Some(i) { s.studio.marks[i].text = s.line.text.clone(); s.studio.widen(i) } }
+        }
+        s.studio_new()
+        return
+    }
+    if k.ctrl { if k.ch == 'r' { return }; return }
+    let step = if s.studio.pic is .Some(p) { std.num.max(p.w, p.h).to_f64() * 0.012 } else { 4.0 }
+    match k.ch {
+        ESC | 'q' => { if s.studio.picked is .Some(_) { s.studio.picked = .None; s.rev += 1; return }; s.mode = .Snip; s.rev += 1; return }
+        'a' | 'A' => { s.studio.tool = .Arrow; s.studio.picked = .None }
+        'p' => { s.studio.tool = .Pen; s.studio.picked = .None }
+        's' => { s.studio.tool = .Frame; s.studio.picked = .None }
+        'm' => { s.studio.tool = .Glow; s.studio.picked = .None }
+        'i' | 't' => { s.studio.tool = .Text; s.studio.picked = .None }
+        'b' => { s.studio.tool = .Smear; s.studio.picked = .None }
+        'g' => s.studio.back = round_by(s.studio.back, 1, GROUNDS.len())
+        'G' => s.studio.back = round_by(s.studio.back, 0 - 1, GROUNDS.len())
+        'o' => s.studio.pad = round_by(s.studio.pad, 1, PADS.len())
+        'c' => s.studio.corner = round_by(s.studio.corner, 1, CORNERS.len())
+        'w' => s.studio.lift = !s.studio.lift
+        'f' => { s.studio.kind = round_by(s.studio.kind, 1, PIC_KINDS.len()); s.rev += 1; return }
+        'u' => { let q = s.studio.past.try_pop(); if q is .Some(m) { s.studio.marks = m.clone(); s.studio.picked = .None } else { s.say("Nothing to undo") } }
+        'd' | 'x' | RUBOUT | DELETE => if s.studio.picked is .Some(i) { s.studio_keep(); let _ = s.studio.marks.try_remove(i); s.studio.picked = .None } else if s.studio.marks.len() > 0 { s.studio_keep(); let _ = s.studio.marks.try_pop() }
+        '+' | '=' | ']' => s.studio_thick(1.25)
+        '-' | '[' => s.studio_thick(0.8)
+        'h' | LEFT => s.studio_move(0.0 - step, 0.0)
+        'l' | RIGHT => s.studio_move(step, 0.0)
+        'j' | DOWN => s.studio_move(0.0, 0.0 - step)
+        'k' | UP => s.studio_move(0.0, step)
+        TAB => if s.studio.marks.len() > 0 { let i = if s.studio.picked is .Some(q) { round_by(q, 1, s.studio.marks.len()) } else { 0 }; s.studio.picked = .Some(i) }
+        'y' => { s.studio_make(true); return }
+        ENTER => { s.studio_make(false); return }
+        _ => if k.ch >= '1' && k.ch <= '8' { s.studio.hue = (k.ch - '1').to_u64(); if s.studio.picked is .Some(i) { s.studio_keep(); s.studio.marks[i].tint = HUES[s.studio.hue] } } else { return }
+    }
+    s.studio_new()
+}
+fn Session.studio_thick(mut s: Session, k: f64) {
+    s.studio.thick = clampf(s.studio.thick * k, 0.4, 5.0)
+    if s.studio.picked is .Some(i) { s.studio_keep(); let m = s.studio.marks[i].clone(); m.size *= k; if m.sort is .Arrow { let l = m.lines[0].clone(); m.lines = leaf.arrow(l[0], l[l.len() - 1], m.size) }; s.studio.marks[i] = m; if s.studio.marks[i].sort is .Text { s.studio.widen(i) } }
+}
+fn Session.studio_move(mut s: Session, dx: f64, dy: f64) { if s.studio.picked is .Some(i) { let m = s.studio.marks[i].moved(dx, dy); s.studio.marks[i] = m } }
+
+/// Room for words, a little more than they take: here it only matters where they begin.
+fn Studio.widen(mut q: Studio, i: u64) {
+    let m = q.marks[i].clone()
+    let a = m.areas[0]
+    let top = a.y + a.h
+    let h = m.size * 1.3
+    q.marks[i].areas = [leaf.area(a.x, top - h, std.f64.max(m.text.len().to_f64() * m.size * 0.56, m.size), h)]
+}
+
+/// The pointer on the picture, in its pixels from its foot.
+pub fn Session.poke_studio(mut s: Session, how: Poke, at: leaf.P2, clicks: u32) {
+    let size = s.studio.line()
+    let q = leaf.Mark { sort: s.studio.tool, tint: HUES[if s.studio.tool is .Glow && s.studio.hue > 5 { 0 } else { s.studio.hue }], size }
+    match how {
+        .Down => {
+            if s.studio.writing { s.studio.writing = false; s.line = Line {} }
+            s.from = at
+            s.moved = false
+            // Something that is there already is taken hold of, unless a pen is in the hand.
+            if !(s.studio.tool is .Pen) { for k in 0..s.studio.marks.len() { let i = s.studio.marks.len() - 1 - k; if s.studio.marks[i].bounds().grow(size * 1.5).holds(at) && s.studio.picked is .Some(o) && o == i { s.studio_keep(); s.grab = .Carry; return } } }
+            if s.studio.tool is .Text {
+                s.studio_keep()
+                let big = std.f64.max(size * 9.0, 14.0)
+                s.studio.marks.push(leaf.Mark { size: big, areas: [leaf.area(at.x, at.y - big * 0.7, big, big * 1.3)], ..q })
+                s.studio.picked = .Some(s.studio.marks.len() - 1)
+                s.studio.writing = true
+                s.line = Line {}
+            } else { let m = q.clone(); if m.sort is .Pen { m.lines = [[at]] }; s.studio.draft = .Some(m); s.studio.picked = .None; s.grab = .Draw }
+            let _ = clicks
+        }
+        .Move => {
+            if s.grab is .Carry { if s.studio.picked is .Some(i) { let m = s.studio.marks[i].moved(at.x - s.from.x, at.y - s.from.y); s.studio.marks[i] = m; s.from = at } }
+            else if s.studio.draft is .Some(m0) {
+                let m = m0.clone()
+                s.moved = s.moved || at.gap(s.from) > 3.0
+                match m.sort { .Pen => m.lines[0].push(at), .Arrow => m.lines = leaf.arrow(s.from, at, m.size), _ => m.areas = [leaf.area_of(s.from, at)] }
+                s.studio.draft = .Some(m)
+            } else { return }
+        }
+        .Up => {
+            s.grab = .None
+            if s.studio.draft is .Some(m0) {
+                let m = m0.clone()
+                s.studio.draft = .None
+                if s.moved { s.studio_keep(); if m.sort is .Pen { m.lines[0] = leaf.smooth(m.lines[0]) }; let pen = m.sort is .Pen; s.studio.marks.push(m); s.studio.picked = if pen { .None } else { .Some(s.studio.marks.len() - 1) } }
+            }
+        }
+    }
+    s.studio_new()
+}

@@ -1,0 +1,168 @@
+/// Pages into files: what kind, which pages, how large, and where to.
+namespace tensei
+
+pub const KINDS: [str; 7] = ["PDF", "PNG", "JPEG", "HEIC", "TIFF", "Text", "Notes"]
+const ENDS: [str; 7] = ["pdf", "png", "jpg", "heic", "tiff", "txt", "md"]
+/// How large a PDF may be. The last is one that is typed.
+pub const SIZES: [str; 5] = ["As it is", "Smaller", "Small", "Smallest", "My own"]
+pub const DOTS: [u64; 6] = [72, 110, 150, 220, 300, 600]
+pub const GOODS: [str; 3] = ["Light", "Good", "Best"]
+pub const WHICH: [str; 4] = ["All pages", "This page", "The chosen ones", "Some of them"]
+
+/// What a file is made of. The rows of its card are `PLAN`.
+pub struct Plan { pub name: str = "", pub kind: u64 = 0, pub which: u64 = 0, pub some: str = "", pub size: u64 = 0, pub own: str = "5 MB", pub dots: u64 = 3, pub good: u64 = 1, pub dir: str = "" }
+
+@derive(Copy, Eq)
+pub enum PlanRow { Name, Kind, Which, Some, Size, Own, Dots, Good, Place }
+pub const PLAN: [PlanRow; 9] = [.Name, .Kind, .Which, .Some, .Size, .Own, .Dots, .Good, .Place]
+
+pub fn plan_name(r: PlanRow) -> str { match r { .Name => "Name", .Kind => "Kind", .Which => "Pages", .Some => "Which", .Size => "Size", .Own => "At most", .Dots => "Sharpness", .Good => "Quality", .Place => "Where" } }
+/// Rows one types into.
+pub fn typed(r: PlanRow) -> bool { r is .Name | .Some | .Own | .Place }
+
+pub fn Plan.is_pic(p: Plan) -> bool { p.kind >= 1 && p.kind <= 4 }
+pub fn Plan.end(p: Plan) -> str { ENDS[p.kind].clone() }
+
+pub fn Session.plan_has(s: Session, r: PlanRow) -> bool {
+    match r {
+        .Some => s.plan.which == 3
+        .Which => s.plan.kind != 6
+        .Size => s.plan.kind == 0
+        .Own => s.plan.kind == 0 && s.plan.size == 4
+        .Dots => s.plan.is_pic()
+        .Good => s.plan.kind == 2 || s.plan.kind == 3
+        _ => true
+    }
+}
+pub fn Session.plan_rows(s: Session) -> Vec<PlanRow> { let out: Vec<PlanRow> = []; for r in PLAN { if s.plan_has(r) { out.push(r) } }; out }
+
+/// What stands in a row, and a quieter word to it.
+pub fn Session.plan_says(s: Session, r: PlanRow) -> (str, str) {
+    let p = s.plan.clone()
+    match r {
+        .Name => (p.name.clone(), "")
+        .Kind => (KINDS[p.kind].clone(), match p.kind { 0 => "", 5 => "All the words", 6 => "What you marked, as Markdown", _ => "One for each page" })
+        .Which => { let n = s.plan_pages().len(); (WHICH[p.which].clone(), if n == 1 { "1 page" } else { "$n pages" }) }
+        .Some => (p.some.clone(), "3-7, 12")
+        .Size => (SIZES[p.size].clone(), match p.size { 0 => "", 1 => "Pictures for a good screen", 2 => "Pictures for any screen", 3 => "Pictures just to be seen", _ => "" })
+        .Own => (p.own.clone(), "")
+        .Dots => { let (w, h): (f64, f64) = if s.here() is .Some((_, d)) { s.docs[d].geo(s.page()).size() } else { (612.0, 792.0) }; let k = DOTS[p.dots].to_f64() / 72.0; ("${DOTS[p.dots]} dpi", "${(w * k).round().to_u64()} × ${(h * k).round().to_u64()}") }
+        .Good => (GOODS[p.good].clone(), "")
+        .Place => (s.short(p.dir), "")
+    }
+}
+
+/// The pages that are to be in it.
+pub fn Session.plan_pages(s: Session) -> Vec<u64> {
+    let .Some((_, d)) = s.here() else { return [] }
+    let n = s.docs[d].len()
+    let out: Vec<u64> = []
+    match s.plan.which {
+        1 => out.push(s.page())
+        2 => for p in s.chosen { if p < n { out.push(p) } }
+        3 => out = read_range(s.plan.some, n)
+        _ => for p in 0..n { out.push(p) }
+    }
+    out
+}
+
+/// 3-7, 12: from 0 on. What isn't in the file isn't in it.
+pub fn read_range(t: str, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in t.replace(" ", "").replace("–", "-").split(",") {
+        if w.is_empty() { continue }
+        let k = w.split("-")
+        let a = std.num.parse_u64(k[0]) ?? 1
+        let b = if k.len() > 1 { if k[1].is_empty() { n } else { std.num.parse_u64(k[1]) ?? a } } else { a }
+        if (try std.num.parse_u64(k[0])).ok() is .None && !(k.len() > 1 && k[0].is_empty()) { continue }
+        if a <= b { for p in a..=std.num.min(b, n) { if p > 0 { out.push(p - 1) } } } else { let p = std.num.min(a, n); while p >= std.num.max(b, 1) { out.push(p - 1); p -= 1; if p == 0 { break } } }
+    }
+    out
+}
+
+pub fn Session.begin_export(mut s: Session) {
+    let .Some((_, d)) = s.here() else { return }
+    let was = s.plan.clone()
+    s.plan = Plan { name: bare(s.docs[d].name), dir: folder_of(s.docs[d].path), which: if s.chosen.len() > 0 && s.mode is .Grid { 2 } else { 0 }, some: "1-${s.docs[d].len()}", kind: was.kind, size: was.size, own: was.own.clone(), dots: was.dots, good: was.good }
+    s.cover(.Export)
+    s.row = 1
+    s.naming = false
+}
+
+pub fn Session.plan_step(mut s: Session, r: PlanRow, by: i64) {
+    match r {
+        .Kind => s.plan.kind = round_by(s.plan.kind, by, KINDS.len())
+        .Which => { s.plan.which = round_by(s.plan.which, by, WHICH.len()); if s.plan.which == 2 && s.chosen.len() == 0 { s.plan.which = round_by(s.plan.which, by, WHICH.len()) } }
+        .Size => s.plan.size = round_by(s.plan.size, by, SIZES.len())
+        .Dots => s.plan.dots = step(s.plan.dots, by, DOTS.len())
+        .Good => s.plan.good = step(s.plan.good, by, GOODS.len())
+        .Own => { let n = (read_size(s.plan.own) ?? 5_000_000).to_f64() / 1.0e6; let to = if n < 1.0 || n == 1.0 && by < 0 { n + by.to_f64() * 0.1 } else { n + by.to_f64() }; s.plan.own = weight((std.f64.max(to, 0.1) * 1.0e6).to_u64()) }
+        _ => ()
+    }
+    s.rev += 1
+}
+
+fn Session.plan_type(mut s: Session, r: PlanRow) { let (t, _) = s.plan_says(r); s.line = Line.of(t); s.naming = true; s.rev += 1 }
+fn Session.plan_typed(mut s: Session, r: PlanRow) {
+    let t = s.line.text.trim().clone()
+    s.naming = false
+    s.rev += 1
+    if t.is_empty() { return }
+    match r {
+        .Name => s.plan.name = t.replace("/", "-")
+        .Some => s.plan.some = t
+        .Own => if read_size(t) is .Some(n) { s.plan.own = weight(n) } else { s.warn("Say it like 5 MB or 800 KB") }
+        .Place => s.plan.dir = std.path.normalize(s.full(t))
+        _ => ()
+    }
+}
+
+pub fn Session.export_key(mut s: Session, k: Key) needs { std.sys.Fs } {
+    let all = s.plan_rows()
+    if s.row >= all.len() { s.row = all.len() - 1 }
+    let r = all[s.row]
+    if s.naming {
+        match k.ch { ENTER | TAB => s.plan_typed(r), ESC => { s.naming = false; s.rev += 1 }, _ => if s.line.key(k) { s.rev += 1 } }
+        return
+    }
+    match k.ch {
+        ESC | 'q' => s.uncover()
+        'j' | DOWN | TAB => s.row = round_by(s.row, 1, all.len())
+        'k' | UP | BACK_TAB => s.row = round_by(s.row, 0 - 1, all.len())
+        'l' | RIGHT | 32 => s.plan_step(r, 1)
+        'h' | LEFT => s.plan_step(r, 0 - 1)
+        'i' | 'a' | 'c' => if typed(r) { s.plan_type(r) }
+        ENTER => s.export_now()
+        _ => ()
+    }
+    s.rev += 1
+}
+pub fn Session.plan_use(mut s: Session, i: u64) { let all = s.plan_rows(); if i < all.len() { if s.naming && s.row < all.len() { s.plan_typed(all[s.row]) }; s.row = i; if typed(all[i]) { s.plan_type(all[i]) } else { s.plan_step(all[i], 1) } } }
+
+pub fn Session.export_now(mut s: Session) needs { std.sys.Fs } {
+    let .Some((_, d)) = s.here() else { return }
+    let p = s.plan.clone()
+    let pages = s.plan_pages()
+    if pages.len() == 0 && p.kind != 6 { s.warn("There are no such pages"); return }
+    if (try std.sys.Fs.make_dir_all(p.dir)).ok() is .None { s.warn("There is no folder ${s.short(p.dir)}"); return }
+    let to = free_name(p.dir, p.name, p.end())
+    let sheets: Vec<leaf.Sheet> = []
+    let geos: Vec<leaf.Geo> = []
+    for q in pages { sheets.push(s.docs[d].sheets[q].clone()); geos.push(leaf.Geo { turn: (s.docs[d].geo(q).turn + 4 - s.docs[d].turn % 4) % 4, ..s.docs[d].geo(q) }) }
+    s.uncover()
+    match p.kind {
+        0 => {
+            let how = leaf.Press { press: if p.size < 4 { p.size } else { 0 }, limit: if p.size == 4 { read_size(p.own) ?? 0 } else { 0 } }
+            s.doing = if p.size > 0 { "Making it smaller…" } else { "Making it…" }
+            s.queue.push(.Save { doc: s.docs[d].id, files: s.docs[d].files.clone(), sheets, to, how, here: false })
+        }
+        5 => { s.doing = "Writing it down…"; s.queue.push(.Said { files: s.docs[d].files.clone(), sheets, to }) }
+        6 => { let t = s.as_markdown(); if s.notes.len() == 0 { s.say("There are no notes in this file"); return }; if (try std.sys.Fs.write_atomic(to, t)).ok() is .None { s.warn("It may not be written there") } else { s.say("Made ${name_of(to)}") } }
+        _ => {
+            s.doing = "Drawing the pages…"
+            let stem = to[..to.len() - p.end().len() - 1].clone()
+            s.queue.push(.Pics { files: s.docs[d].files.clone(), sheets, geos, kind: p.end(), k: DOTS[p.dots].to_f64() / 72.0, q: match p.good { 0 => 0.6, 1 => 0.82, _ => 0.95 }, to: stem })
+        }
+    }
+    s.rev += 1
+}
