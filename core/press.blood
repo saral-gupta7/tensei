@@ -55,7 +55,7 @@ fn Session.times(mut s: Session) -> u64 { let n = std.num.parse_u64(s.count) ?? 
 
 fn Session.key(mut s: Session, k: Key) needs { std.sys.Fs } {
     if !s.meaning.is_empty() { s.meaning = ""; s.rev += 1; if k.ch == ESC || k.ch == ENTER || k.ch == 'q' { return } }
-    if k.ch == ESC && s.news is .Out(_) && (s.mode is .Read || s.mode is .Home && s.line.text.is_empty()) { s.hush(); return }
+    if k.ch == ESC && s.news is .Out(_) | .Ready(_) | .Stuck(_, _) && (s.mode is .Read || s.mode is .Home && s.line.text.is_empty()) { s.hush(); return }
     match s.mode {
         .Welcome => s.welcome_key(k)
         .Write => s.write_key(k)

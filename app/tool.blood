@@ -6,6 +6,7 @@ priv const TOOL: str = "tensei, for opening PDFs in Tensei
   tensei                   the folder you are in
   tensei FOLDER            another folder
   tensei FILE.pdf [...]    a PDF, or several
+  tensei --update          get the newest Tensei
   tensei --version
 "
 
@@ -20,6 +21,7 @@ fn called(words: Vec<str>) -> u8 needs { std.sys.Host, std.sys.FsSys } {
             "--" => plain = true
             "-h" | "--help" => { let _ = try std.sys.Stdio.write_out(TOOL); return 0 }
             "-v" | "-V" | "--version" => { let _ = try std.sys.Stdio.write_out("Tensei $VERSION\n"); return 0 }
+            "--update" => { let (ok, said) = tensei.update_now(VERSION, own_app()); if ok { let _ = try std.sys.Stdio.write_out("$said\n"); return 0 }; std.sys.Stdio.eprintln("tensei: $said"); return 1 }
             // For trying it, without anything coming up on the screen.
             "--hidden" => hidden = true
             _ => if w.starts_with("-") && w.len() > 1 { std.sys.Stdio.eprintln("tensei: there is no $w. Try tensei --help"); return 2 } else { paths.push(w.clone()) }
@@ -50,6 +52,20 @@ fn app_path() -> str needs { std.sys.Host } {
     let end = "/Contents/MacOS/tensei"
     let full = std.path.normalize(me)
     if full.ends_with(".app$end") { full[..full.len() - end.len()].clone() } else { "" }
+}
+
+/// The app, if a new one can be put in its place: not one that is on its disk still, or that the Mac runs from elsewhere.
+fn own_app() -> str needs { std.sys.Host } {
+    let app = app_path()
+    if app.starts_with("/Volumes/") || app.contains("/AppTranslocation/") { "" } else { app }
+}
+
+/// Opens the app once more, with what was open. The new one starts by itself, so this one can go.
+fn again(s: tensei.Session, hidden: bool) needs { std.sys.Host } {
+    if s.app.is_empty() { return }
+    let line: Vec<str> = if hidden { ["/usr/bin/open", "-n", "-g", s.app.clone(), "--args", "--hidden"] } else { ["/usr/bin/open", "-n", s.app.clone(), "--args"] }
+    if s.docs.len() > 0 { for d in s.docs { if !d.path.is_empty() { line.push(d.path.clone()) } } }
+    let _ = tensei.ran(line)
 }
 
 /// The command inside the app.

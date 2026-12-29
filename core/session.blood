@@ -29,7 +29,7 @@ pub enum For { Comment(u64, u64), Words(u64, u64), Field(u64, u64), Place(u64), 
 pub enum Doubt { Trash(Vec<str>), Close(u64), Quit, Pages(Vec<u64>), Restore(str, str) }
 
 /// What there is to say about a newer Tensei, in the corner.
-pub enum News { None, Asking, Newest, Lost, Out(str) }
+pub enum News { None, Asking, Newest, Lost, Out(str), Getting(str), Ready(str), Stuck(str, Got) }
 
 pub struct Set {
     pub theme: u64 = 0
@@ -148,6 +148,11 @@ pub struct Session {
     /// The mark under the pointer was picked before it was pressed.
     twice: bool = false
     pub news: News = .None
+    /// The app that is running, if a new one can be put in its place, and the version that was.
+    pub app: str = ""
+    pub put: str = ""
+    /// Whether it opens again once it has ended.
+    pub again: bool = false
     /// When that goes by itself, or 0.
     pub news_till: u64 = 0
     last_does: str = ""
@@ -507,6 +512,7 @@ pub fn Session.arrive(mut s: Session, move q: Done) needs { std.sys.Fs } {
         }
         .Picture { doc, page, at, nth, to, name, w, h } => { s.doing = ""; if w == 0 { s.warn("“$name” isn’t a picture that can be read") } else { s.put_picture(doc, page, at, nth, to, w.to_f64(), h.to_f64()) } }
         .Newest { version, asked } => s.take_newest(version, asked)
+        .Got { version, how } => s.take_got(version, how)
         .Meaning { word, said } => { s.doing = ""; if said.is_empty() { s.say("No dictionary knows “$word”") } else { s.meaning = "$word\n${senses(said)}"; s.help_at = 0 } }
         .Ink { to, ok } => { s.doing = ""; if ok { s.signs = read_signs(s.store); s.sign_at = std.num.max(s.signs.len(), 1) - 1; s.pad = .None; s.say("The paper is gone, the ink stays") } else { s.warn("There is no signature to be seen in that picture") }; let _ = to }
     }

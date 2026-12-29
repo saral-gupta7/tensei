@@ -1,4 +1,5 @@
-/// Whether there is a newer Tensei. This is the only thing that goes online, and only when it is asked to.
+/// Whether there is a newer Tensei, and putting it in place of this one. This is the only thing that goes online, and
+/// only when it is asked to.
 namespace tensei
 
 pub const NEWEST: str = "https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg"
@@ -35,20 +36,92 @@ fn newest_version() -> str needs { std.sys.Process } {
     try { version_in(std.sys.Process.run(c)?.stdout) } catch { _ => "" }
 }
 
-/// `asked`: somebody waits for the answer. Otherwise only good news is told. Once a newer one is known, asking gets it.
-pub fn Session.check_update(mut s: Session, asked: bool) {
+/// The file of one version. What is put in place is then the version that was told of, whatever has come out since.
+pub fn file_of(version: str) -> str { "https://github.com/saral-gupta7/tensei/releases/download/v$version/tensei-macos-arm64.dmg" }
+
+/// How putting a new one in place went.
+@derive(Copy, Eq)
+pub enum Got { In, Offline, Shut, Bad }
+
+/// Gets the file, looks at what is in it, and puts it where the app is: $1 the address, $2 the app, $3 the version.
+/// The one that is there steps aside first and comes back if the new one can't be put down, so there is always one.
+/// What a program gets by itself carries no mark of a browser, so the Mac doesn't ask again whether it may be opened.
+const PUT: str = """
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+app="$$2"; dir="$$(dirname "$$app")"
+[ -d "$$app" ] && [ -w "$$dir" ] && [ -w "$$app" ] || exit 3
+work="$$(mktemp -d "$${TMPDIR:-/tmp}/tensei-new.XXXXXX")" || exit 3
+new="$$dir/.tensei-new-$$$$.app"; old="$$dir/.tensei-old-$$$$.app"
+clean() { hdiutil detach -quiet -force "$$work/disk" 2>/dev/null; rm -rf "$$work" "$$new"; }
+trap clean EXIT; trap 'exit 5' HUP INT TERM
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-time 20 --speed-limit 2000 -m 240 -A tensei -o "$$work/new.dmg" "$$1" || exit 4
+mkdir "$$work/disk"
+open_disk() { hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$$work/disk" "$$work/new.dmg" </dev/null; }
+open_disk || { sleep 2; open_disk; } || exit 5
+[ -d "$$work/disk/Tensei.app" ] || exit 5
+ditto "$$work/disk/Tensei.app" "$$new" || exit 3
+codesign --verify --deep --strict "$$new" || exit 5
+[ "$$(plutil -extract CFBundleIdentifier raw "$$new/Contents/Info.plist")" = xyz.srlgpta.tensei ] || exit 5
+[ "$$("$$new/Contents/MacOS/tensei" --version)" = "Tensei $$3" ] || exit 5
+mv "$$app" "$$old" || exit 3
+mv "$$new" "$$app" || { mv "$$old" "$$app"; exit 3; }
+rm -rf "$$old"
+exit 0
+"""
+
+pub fn put_in(url: str, app: str, version: str) -> Got needs { std.sys.Process } {
+    let c = std.sys.command("/bin/sh")
+    for a in ["-c", PUT, "tensei", url.clone(), app.clone(), version.clone()] { std.sys.arg(mut c, a) }
+    c.timeout_ns = 400_000_000_000
+    try { match std.sys.Process.run_status(c)?.status { .Code(0) => .In, .Code(4) => .Offline, .Code(3) => .Shut, _ => .Bad } } catch { _ => .Bad }
+}
+
+/// For the terminal: looks, gets it, and says how that went.
+pub fn update_now(have: str, app: str) -> (bool, str) needs { std.sys.Process } {
+    let v = newest_version()
+    if v.is_empty() { return (false, "GitHub couldn’t be reached") }
+    if !is_newer(v, have) { return (true, "Tensei $have is the newest") }
+    if app.is_empty() { return (false, "Tensei $v is out. Only the app in Applications can be updated from here") }
+    match put_in(file_of(v), app, v) {
+        .In => (true, "Tensei $v is in. It is there the next time Tensei is opened")
+        .Offline => (false, "Tensei $v is out, but it couldn’t be downloaded")
+        .Shut => (false, "Tensei $v is out, but this account may not change ${app}")
+        .Bad => (false, "Tensei $v is out, but what came couldn’t be used. Nothing was changed")
+    }
+}
+
+/// `asked`: somebody waits for the answer. Otherwise only good news is told. Once a newer one is known, asking gets it,
+/// and once it is in place, asking opens it.
+pub fn Session.check_update(mut s: Session, asked: bool) needs { std.sys.Fs } {
     s.rev += 1
-    if s.news is .Out(_) && asked { s.asks.push(.Open(NEWEST)); s.news = .None; s.say("Your browser has it now. Drag the new Tensei into Applications"); return }
-    if asked { s.news = .Asking; s.news_till = 0 }
+    if asked {
+        match s.news.clone() {
+            .Getting(_) => return
+            .Out(v) => { if s.app.is_empty() { s.by_browser() } else { s.news = .Getting(v.clone()); s.news_till = 0; s.queue.push(.Get { version: v.clone(), app: s.app.clone() }) }; return }
+            .Stuck(_, _) => { s.by_browser(); return }
+            .Ready(_) => { s.again = true; s.leave(false); return }
+            _ => { s.news = .Asking; s.news_till = 0 }
+        }
+    }
     s.queue.push(.Newest { asked })
 }
+/// Where it can't put the new one down itself.
+fn Session.by_browser(mut s: Session) { s.asks.push(.Open(NEWEST)); s.news = .None; s.say("Your browser has it now. Drag the new Tensei into Applications") }
 
 fn Session.take_newest(mut s: Session, version: str, asked: bool) {
     s.rev += 1
+    if s.news is .Getting(_) | .Ready(_) { return }
+    if !version.is_empty() && version == s.put { s.news = .Ready(version.clone()); s.news_till = 0; return }
     let newer = !version.is_empty() && is_newer(version, s.version)
     if newer { s.news = .Out(version.clone()); s.news_till = 0; return }
     if !asked { return }
     s.news = if version.is_empty() { .Lost } else { .Newest }
     s.news_till = s.now + 5_000_000_000
 }
+fn Session.take_got(mut s: Session, version: str, how: Got) {
+    s.rev += 1
+    s.news_till = 0
+    if how is .In { s.put = version.clone(); s.news = .Ready(version.clone()) } else { s.news = .Stuck(version.clone(), how) }
+}
+/// It can be put away, but not what is being done.
 pub fn Session.hush(mut s: Session) { s.news = .None; s.news_till = 0; s.rev += 1 }

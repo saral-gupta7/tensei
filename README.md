@@ -68,13 +68,13 @@
 | in the library: `O` `r` `d` | sort, rename, bin |
 | `go` | read a scan |
 | `qa` `@a` `.`, `:map` | record, play, once more, keys of your own |
-| `gu`, `:update` | look for a newer Tensei, and once more to get it |
+| `gu`, `:update` | look for a newer Tensei, once more to put it in place, and once more to restart |
 
 ## Your files
 
 Before Tensei changes a file for the first time it puts a copy away in `~/.local/state/tensei/originals`; `:restore` brings it back. If a size cannot be reached, the file stays as it was.
 
-Your files never leave your Mac. Tensei goes online only to ask GitHub for the newest version, and only when you tell it to with `:update`. It can look at every start; that is off until you turn it on in the settings.
+Your files never leave your Mac. Tensei goes online only to ask GitHub for the newest version, and only when you tell it to with `:update`. Say so and it downloads that version, checks it, and puts it in place of the one you have; `tensei --update` does the same from a terminal. It can look at every start; that is off until you turn it on in the settings.
 
 A file with a password keeps it when saved, but the Mac’s own PDF writer locks with a 128-bit key, which is weaker than the 256 bits some files have.
 
@@ -90,6 +90,6 @@ scripts/mac.sh                      # dist/Tensei.app and the .dmg
 scripts/smoke.sh some.pdf           # tries the finished app, without a window
 ```
 
-The app is not signed with an Apple certificate. On another Mac, allow it in System Settings, Privacy & Security.
+The app is not signed with an Apple certificate. The first time, allow it in System Settings, Privacy & Security. Updates that Tensei gets itself don’t ask again.
 
 The letters are Geist and Newsreader, under the SIL Open Font License. The website is in `web/`: plain files, nothing to build.

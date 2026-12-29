@@ -568,9 +568,29 @@ test "a newer Tensei is told of, and nothing else" {
         for k in tensei.keys_of("<esc>") { s.press(k) }
         assert s.news is .None && s.asks.len() == 0
         s.arrive(.Newest { version: "0.1.2", asked: false })
+        // Without an app to put it in the place of, the browser gets it.
         s.run("update")
         assert s.asks.len() == 1 && s.news is .None
         assert s.asks[0] is .Open(_)
+        // With one it is got here, once, however often it is asked for.
+        s.app = "/nowhere/Tensei.app"
+        s.arrive(.Newest { version: "0.1.2", asked: true })
+        let n = s.queue.len()
+        s.run("update"); s.run("update")
+        assert s.queue.len() == n + 1 && s.news is .Getting(_) && s.asks.len() == 1
+        s.arrive(.Got { version: "0.1.2", how: .Offline })
+        assert s.news is .Stuck(_, _)
+        s.arrive(.Newest { version: "0.1.2", asked: true })
+        s.run("update")
+        s.arrive(.Got { version: "0.1.2", how: .In })
+        assert s.news is .Ready(_) && !s.quit
+        // Put away, it isn't got a second time.
+        for k in tensei.keys_of("<esc>") { s.press(k) }
+        assert s.news is .None
+        s.arrive(.Newest { version: "0.1.2", asked: true })
+        assert s.news is .Ready(_)
+        s.run("update")
+        assert s.again && s.quit
     }
 }
 

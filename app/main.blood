@@ -206,7 +206,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-pub const VERSION: str = "0.1.5"
+pub const VERSION: str = "0.1.6"
 
 priv const USAGE: str = "Tensei, for reading PDFs and writing on them
 
@@ -282,6 +282,7 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, leaf.Mac,
     let s = tensei.new_session()
     s.tilde = home.clone()
     s.version = VERSION
+    s.app = own_app()
     // A picture of the window knows nothing, and leaves nothing behind.
     let seen = quiet || s.read_state(state)
     if !quiet { s.read_rc("${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/tensei") }
@@ -354,6 +355,7 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, leaf.Mac,
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
     sh.close()
+    if a.f.s.again { a.f.s.app = app_path(); again(a.f.s, hidden) }
     0
 }
 
@@ -395,6 +397,7 @@ fn App.took(mut a: App, mut sh: ui.Window, move q: tensei.Done) needs { ui.Windo
         .Ink { to, ok } => a.f.s.arrive(.Ink { to, ok })
         .Picture { doc, page, at, nth, to, name, w, h } => a.f.s.arrive(.Picture { doc, page, at, nth, to, name, w, h })
         .Newest { version, asked } => a.f.s.arrive(.Newest { version, asked })
+        .Got { version, how } => a.f.s.arrive(.Got { version, how })
     }
 }
 

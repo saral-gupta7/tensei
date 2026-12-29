@@ -58,7 +58,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
-codesign --force --sign "${SIGN_ID:--}" "$app"
+# Without a certificate a signature stands for one build only, and the Mac would ask about Documents and Desktop anew
+# after every update. This says that all of them are the same app.
+codesign --force --sign "${SIGN_ID:--}" -r='designated => identifier "xyz.srlgpta.tensei"' "$app"
 codesign --verify --deep --strict "$app"
 rm -rf dist/Tensei.app
 cp -R "$app" dist/Tensei.app

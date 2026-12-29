@@ -34,6 +34,8 @@ pub enum Job {
     /// A picture for a page, made ready and kept in `dir`.
     Picture { doc: u64, page: u64, at: leaf.P2, nth: u64, path: str, dir: str }
     Newest { asked: bool }
+    /// Puts that version where the app is.
+    Get { version: str, app: str }
 }
 
 /// A line found in a file: the page, and what stands round it.
@@ -58,6 +60,7 @@ pub enum Done {
     Ink { to: str, ok: bool }
     Picture { doc: u64, page: u64, at: leaf.P2, nth: u64, to: str, name: str, w: u64, h: u64 }
     Newest { version: str, asked: bool }
+    Got { version: str, how: Got }
 }
 
 /// Does one job.
@@ -180,6 +183,7 @@ pub fn work(mut d: leaf.Desk, move j: Job) -> Done needs { leaf.Mac, std.sys.Fs,
             .Picture { doc, page, at, nth, to, name: name_of(path), w, h }
         }
         .Newest { asked } => .Newest { version: newest_version(), asked }
+        .Get { version, app } => { let how = put_in(file_of(version), app, version); .Got { version: version.clone(), how } }
         .Ink { path, to } => {
             let ok = false
             if leaf.decode(path, 1600) is .Some(i) { if leaf.only_ink(i) is .Some(q) { let b = leaf.encode(q, "png", 1.0); ok = b.len() > 0 && (try std.sys.Fs.write_atomic(to, b)).ok() is .Some(_) } }

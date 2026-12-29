@@ -304,7 +304,7 @@ fn Session.rename_now(mut s: Session) needs { std.sys.Fs } {
 pub fn Session.answer(mut s: Session, yes: bool) needs { std.sys.Fs } {
     let q = s.doubt.clone()
     s.uncover()
-    if !yes { return }
+    if !yes { s.again = false; return }
     match q {
         .Trash(all) => s.asks.push(.Trash(all.clone()))
         .Close(id) => { if s.doc_no(id) is .Some(d) { s.docs[d].dirty = false }; s.drop_doc(id) }
