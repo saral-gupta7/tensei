@@ -206,7 +206,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-pub const VERSION: str = "0.1.2"
+pub const VERSION: str = "0.1.3"
 
 priv const USAGE: str = "Tensei, for reading PDFs and writing on them
 

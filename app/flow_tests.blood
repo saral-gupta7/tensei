@@ -511,8 +511,8 @@ test "a picture under a cover is gone too, and pictures want a page" {
 
 test "a newer Tensei is told of, and nothing else" {
     provide { leaf.Mac, std.sys.Host } {
-        assert tensei.version_in("https://github.com/saral-gupta7/tensei/releases/tag/v0.1.12\n") == "0.1.12"
-        for t in ["", "https://github.com/login", "https://github.com/x/y/releases/tag/v1.0;rm", "https://github.com/x/y/releases/tag/v"] { assert tensei.version_in(t).is_empty() }
+        assert tensei.version_in("https://github.com/saral-gupta7/tensei/releases/download/v0.1.12/tensei-macos-arm64.dmg\n") == "0.1.12"
+        for t in ["", "https://github.com/login", "https://github.com/x/y/releases/download/v1.0;rm/a.dmg", "https://github.com/x/y/releases/download/v/a.dmg"] { assert tensei.version_in(t).is_empty() }
         assert tensei.is_newer("0.1.10", "0.1.9")
         assert tensei.is_newer("0.2", "0.1.9")
         assert tensei.is_newer("1.0.0", "0.9.9")

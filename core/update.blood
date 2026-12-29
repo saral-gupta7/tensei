@@ -1,15 +1,16 @@
 /// Whether there is a newer Tensei. This is the only thing that goes online, and only when it is asked to.
 namespace tensei
 
-const RELEASES: str = "https://github.com/saral-gupta7/tensei/releases"
 pub const NEWEST: str = "https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg"
 
-/// The version an address like …/releases/tag/v0.1.2 ends in, or nothing.
+/// The version in an address like …/releases/download/v0.1.2/tensei-macos-arm64.dmg, or nothing.
 pub fn version_in(url: str) -> str {
-    let w = url.trim().split("/releases/tag/v")
-    if w.len() != 2 || w[1].is_empty() || w[1].len() > 20 { return "" }
-    for i in 0..w[1].len() { let c = w[1].byte(i); if !(c >= '0' && c <= '9' || c == '.') { return "" } }
-    w[1].clone()
+    let w = url.trim().split("/releases/download/v")
+    if w.len() != 2 { return "" }
+    let v = w[1].split("/")[0].clone()
+    if v.is_empty() || v.len() > 20 { return "" }
+    for i in 0..v.len() { let c = v.byte(i); if !(c >= '0' && c <= '9' || c == '.') { return "" } }
+    v
 }
 
 /// Number by number: 0.1.10 is newer than 0.1.9.
@@ -24,10 +25,11 @@ pub fn is_newer(a: str, than: str) -> bool {
     false
 }
 
-/// GitHub sends whoever asks for the latest release on to the page of that version. Nothing is said about this Mac.
+/// GitHub sends whoever asks for the newest file on to that of its version, which is as far as this goes: nothing is
+/// fetched, and nothing said about this Mac. The page of the latest release would do, but lags behind by minutes.
 fn newest_version() -> str needs { std.sys.Process } {
     let c = std.sys.command("/usr/bin/curl")
-    for a in ["-q", "-s", "-m", "15", "-A", "tensei", "-o", "/dev/null", "-w", "%{redirect_url}", "$RELEASES/latest"] { std.sys.arg(mut c, a) }
+    for a in ["-q", "-s", "-m", "15", "-A", "tensei", "-o", "/dev/null", "-w", "%{redirect_url}", NEWEST] { std.sys.arg(mut c, a) }
     c.timeout_ns = 20_000_000_000
     try { version_in(std.sys.Process.run(c)?.stdout) } catch { _ => "" }
 }
