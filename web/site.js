@@ -2,67 +2,24 @@
 "use strict"
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)]
 const root = document.documentElement, W = window.WORLDS
-const scenes = $$(".scene"), foot = $(".foot"), links = $$(".foot ol a")
+const scenes = $$(".hero, .scene"), foot = $(".foot"), links = $$(".foot ol a")
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
-const tall = () => innerWidth / innerHeight <= 1
 const still = matchMedia("(prefers-reduced-motion: reduce)")
 const GH = $(".gh").href, DL = $(".dl").href
 
-/* How wide each letter of Dela Gothic is, so that a word can be made as wide as the screen before it is drawn. */
-const WIDE = {A:943,B:894,C:943,D:893,E:867,F:860,G:919,H:918,I:661,J:884,K:916,L:804,M:1093,N:919,O:971,P:889,Q:971,R:883,S:924,T:939,U:920,V:903,W:1096,X:880,Y:943,Z:865,0:917,1:588,2:835,3:881,4:924,5:884,6:856,7:777,8:876,9:856," ":300}
-const wide = t => [...t.toUpperCase()].reduce((n, c) => n + (WIDE[c] || 950), 0) / 1000
-function title(big, text) {
-  const T = text.toUpperCase(), w = T.split(" "), box = big.closest(".word")
-  // Two lines on upright screens, parted where they come out most alike.
-  let cut = 1, best = 1e9
-  for (let i = 1; i < w.length; i++) { const m = Math.max(wide(w.slice(0, i).join(" ")), wide(w.slice(i).join(" "))); if (m < best) { best = m; cut = i } }
-  const lines = w.length > 1 ? [w.slice(0, cut).join(" "), w.slice(cut).join(" ")] : [T]
-  box.style.setProperty("--adv", Math.max(wide(T), 2.4))
-  box.style.setProperty("--adv2", Math.max(...lines.map(wide), 2.2))
-  big.replaceChildren(...lines.map((l, i) => { const s = document.createElement("span"); s.textContent = l + (i < lines.length - 1 && !tall() ? " " : ""); return s }))
-}
-
-/* ---------------------------------------------------------------- going through the worlds */
-const FROM = { read: [.5, 0, 60], mark: [.62, .3], sign: [.3, .62], cover: [.78, .72], shuffle: [.5, .6], shrink: [.5, .4], cut: [.86, .78], worlds: [.75, .55], keys: [.3, .5], get: [.5, .6] }
-let play = root.classList.contains("play"), now = -1, tops = [], iris = 1
-function measure() {
-  play = !still.matches && innerHeight >= 560
-  root.classList.toggle("play", play)
-  const top = scrollY
-  tops = scenes.map(s => s.getBoundingClientRect().top + top)
-  iris = innerHeight * (tall() ? .6 : .7)
-  if (!play) scenes.forEach(s => { const f = $(".frame", s); f.style.clipPath = f.style.visibility = ""; s.style.removeProperty("--p") })
-  draw()
-}
-const heroSky = $(".hero .sky"), heroWord = $(".hero .word"), heroLand = $(".hero .land"), heroGate = $(".hero .gate"), heroText = [$(".hero .say"), $(".hero .get")]
+/* ---------------------------------------------------------------- where one is */
+let now = -1, tops = []
+function measure() { const top = scrollY; tops = scenes.map(s => s.getBoundingClientRect().top + top); draw() }
 function draw() {
-  const y = scrollY, w = innerWidth, h = innerHeight, u = Math.max(w / 1800, h / 1000)
   let at = 0
-  scenes.forEach((s, i) => {
-    if (!play) { if (y + h * .5 >= tops[i]) at = i; return }
-    if (!i) return
-    const p = clamp((y - tops[i]) / iris), f = $(".frame", s), gone = i < scenes.length - 1 && y > tops[i + 1] + iris + 2
-    f.style.visibility = p > 0 && !gone ? "visible" : "hidden"
-    if (p > .5) at = i
-    if (p <= 0 || gone) return
-    if (p >= 1) f.style.clipPath = "none"
-    else {
-      const o = FROM[s.id] || [.5, .5], cx = o[0] * w, cy = o[2] != null ? h / 2 + (o[2] - (tall() ? 90 : 0)) * u : o[1] * h
-      const far = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)), e = p * p * (1.6 - .6 * p)
-      f.style.clipPath = `circle(${(far * e + 1).toFixed(1)}px at ${cx.toFixed(1)}px ${cy.toFixed(1)}px)`
-    }
-    s.style.setProperty("--p", (1 - (1 - p) ** 3).toFixed(4))
-  })
-  if (play && y < tops[1] + iris + 10) {
-    // Through the gate: it comes nearer than the land does, and the land nearer than the sun.
-    const p = clamp(y / (tops[1] + iris)), q = p * p, c = `50% ${((640 / 1500) * 100).toFixed(2)}%`
-    const base = `translate(calc(-50% + var(--dx,0)*var(--u)),calc((-500 - var(--dy,0))*var(--u)))`
-    const put = (el, z) => { el.style.transformOrigin = c; el.style.transform = `${base} scale(${z.toFixed(4)})` }
-    put(heroGate, 1 + q * 5); put(heroLand, 1 + q * .9); put(heroSky, 1 + q * .35)
-    heroWord.style.transform = `translateY(${(p * -4).toFixed(2)}vh) scale(${(1 + q * .3).toFixed(4)})`
-    heroText.forEach(t => { t.style.opacity = clamp(1 - p * 3.2); t.style.visibility = p > .32 ? "hidden" : "" })
-  }
+  scenes.forEach((s, i) => { if (scrollY + innerHeight * .5 >= tops[i]) at = i })
+  if (scrollY + innerHeight >= root.scrollHeight - 4) at = scenes.length - 1
   if (at !== now) arrive(at)
+}
+// A scene comes in once: its painting opens like an iris, then the words, then what can be tried.
+if (root.classList.contains("moves")) {
+  const come = new IntersectionObserver(all => all.forEach(e => { if (e.isIntersecting) { e.target.classList.add("here"); come.unobserve(e.target) } }), { threshold: .22 })
+  scenes.forEach(s => come.observe(s))
 }
 const seen = new Set()
 function arrive(i) {
@@ -79,10 +36,11 @@ function dress(s) {
 }
 let waiting = false
 addEventListener("scroll", () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; draw() }) } }, { passive: true })
-addEventListener("resize", () => { measure(); fitKeys(); setWorld(world, null, true) })
+addEventListener("resize", measure)
 
-const place = i => play && i ? tops[i] + iris + 2 : tops[i]
-function go(i, quick) { i = clamp(i, 0, scenes.length - 1); scrollTo({ top: place(i), behavior: quick || still.matches ? "auto" : "smooth" }) }
+// A scene stands in the middle of the window; one that is taller begins at its top.
+const middle = i => i ? tops[i] - Math.max(0, (innerHeight - foot.offsetHeight - scenes[i].offsetHeight) / 2) : 0
+function go(i, quick) { i = clamp(i, 0, scenes.length - 1); scrollTo({ top: middle(i), behavior: quick || still.matches ? "auto" : "smooth" }) }
 document.addEventListener("click", e => {
   const a = e.target.closest('a[href^="#"]'); if (!a) return
   const i = scenes.findIndex(s => "#" + s.id === a.hash); if (i < 0) return
@@ -109,6 +67,12 @@ const light = (scene, key, on) => { const b = $(`#${scene} [data-k="${CSS.escape
   const parts = k => k === "A" ? [$("#marks .arrow")] : [...$$(`#marks [data-m="${k}"]`), ...(k === "c" ? [$("#marks .remark")] : [])]
   does.mark = k => { if (!["s", "_", "-", "c", "A"].includes(k)) return false; const p = parts(k), on = !p[0].classList.contains("on"); p.forEach(e => e.classList.toggle("on", on)); light("mark", k, on); return true }
   enter.mark = () => ["s", "_", "A", "c", "-"].forEach((k, i) => later(500 + i * 420, () => { if (!parts(k)[0].classList.contains("on")) does.mark(k) }))
+}
+// write
+{
+  const img = $("#write .win img"), pics = { i: ["f-write", "A line of text placed on a page, with a handle at each corner"], I: ["b-pics", "A picture placed on a page"], c: ["f-pics", "The same picture, being cropped"] }
+  does.write = k => { if (!(k in pics)) return false; img.src = `/app/${pics[k][0]}.webp`; img.alt = "Tensei: " + pics[k][1]; for (const q in pics) light("write", q, q === k); return true }
+  enter.write = () => { light("write", "i", true); for (const k in pics) new Image().src = `/app/${pics[k][0]}.webp` }
 }
 // sign
 {
@@ -160,7 +124,7 @@ const light = (scene, key, on) => { const b = $(`#${scene} [data-k="${CSS.escape
 {
   const box = $("#cards"); let order = $$(".card", box), cur = 2, held = null, past = []
   const turn = new Map(order.map(c => [c, 0]))
-  const lay = () => { const n = order.length; order.forEach((c, i) => { c.style.setProperty("--x", tall() ? i - cur : i - (n - 1) / 2); c.style.setProperty("--r", turn.get(c) + "deg"); c.style.zIndex = i === cur ? 9 : 8 - Math.abs(i - cur); c.classList.toggle("on", i === cur); c.classList.remove("gone") }); light("shuffle", "p", !!held) }
+  const lay = () => { order.forEach((c, i) => { c.style.setProperty("--x", i % 4 - 1.5); c.style.setProperty("--y", i >> 2); c.style.setProperty("--r", turn.get(c) + "deg"); c.style.zIndex = i === cur ? 9 : 8 - Math.abs(i - cur); c.classList.toggle("on", i === cur); c.classList.remove("gone") }); light("shuffle", "p", !!held) }
   const keep = () => { past.push([order.slice(), cur, held, new Map(turn)]); if (past.length > 40) past.shift() }
   does.shuffle = k => {
     if (k === "h" || k === "ArrowLeft") cur = Math.max(0, cur - 1)
@@ -189,7 +153,7 @@ const light = (scene, key, on) => { const b = $(`#${scene} [data-k="${CSS.escape
   const grounds = ["linear-gradient(135deg,#ff9ecb,#8a5aff 60%,#3fb6ff)", "linear-gradient(135deg,#ffd36b,#ff7a4a 55%,#c8327a)", "linear-gradient(135deg,#b8f0c8,#2fb0a0 55%,#1c5a8c)", "#13132a"]
   const draw = () => { pick.style.cssText = `--l:${r.l * 100}%;--t:${r.t * 100}%;--w:${r.w * 100}%;--h:${r.h * 100}%` }
   const take = () => {
-    const w = page.offsetWidth, h = page.offsetHeight, room = tall() ? innerWidth * .5 : innerWidth * .33, high = tall() ? innerHeight * .13 : Math.max(60, Math.min(innerHeight * .24, $("#cut .a").offsetTop - innerHeight * .39 - parseFloat(getComputedStyle(snap).paddingTop) * 2 - 18))
+    const w = page.offsetWidth, h = page.offsetHeight, room = page.parentElement.clientWidth * .5, high = page.parentElement.clientHeight * .42
     const z = Math.min(room / (r.w * w), high / (r.h * h), 2.4), copy = page.cloneNode(true)
     copy.removeAttribute("id"); $(".pick", copy).remove(); copy.classList.remove("actor")
     copy.style.cssText = `width:${w * z}px;height:${h * z}px;left:${-r.l * w * z}px;top:${-r.t * h * z}px`
@@ -215,8 +179,8 @@ const sec = $("#worlds"), over = $(".over", sec), under = $(".under", sec), tile
 let world = 0, going = null
 function setWorld(i, from, quiet) {
   i = (i + W.length) % W.length
-  const t = W[i], big = $(".big", sec)
-  title(big, t[1]); $(".from", sec).textContent = t[2] ? `${t[1]} is from ${t[2]}.` : "This one is Tensei’s own."
+  const t = W[i], b1 = document.createElement("b"); b1.textContent = t[1]
+  $(".from", sec).replaceChildren(b1, t[2] ? `, from ${t[2]}` : ", the app’s own")
   ;["ground", "panel", "strong", "text", "muted", "accent", "warm"].forEach((n, k) => sec.style.setProperty("--" + n, t[4 + k]))
   tiles.forEach((b, k) => { b.classList.toggle("on", k === i); b.setAttribute("aria-pressed", k === i) })
   if (quiet && i === world) return
@@ -225,7 +189,7 @@ function setWorld(i, from, quiet) {
   const pic = `url(/worlds/${t[0]}.svg)`
   if (going) { going.cancel(); under.style.backgroundImage = over.style.backgroundImage }
   over.style.backgroundImage = pic
-  const b = from ? from.getBoundingClientRect() : null, f = $(".frame", sec).getBoundingClientRect(), x = b ? b.left + b.width / 2 : f.width / 2, y = b ? b.top + b.height / 2 - f.top : f.height / 2, c = `${x}px ${y}px`
+  const b = from ? from.getBoundingClientRect() : null, f = sec.getBoundingClientRect(), x = b ? b.left + b.width / 2 : f.width / 2, y = b ? b.top + b.height / 2 - f.top : f.height / 2, c = `${x}px ${y}px`
   if (still.matches) { under.style.backgroundImage = pic; return }
   going = over.animate([{ clipPath: `circle(0 at ${c})` }, { clipPath: `circle(${Math.hypot(f.width, f.height)}px at ${c})` }], { duration: 750, easing: "cubic-bezier(.5,0,.2,1)" })
   going.onfinish = () => { under.style.backgroundImage = pic; going = null }
@@ -252,19 +216,18 @@ const KEYS = {
 KEYS["+"][1] = "The page. _ makes it smaller."
 for (let n = 1; n < 10; n++) KEYS[n] = [n + " times", `${n}j scrolls ${n} times as far, ${n}G goes to page ${n}.`]
 const UP = { "`": "~", 1: "!", 2: "@", 3: "#", 4: "$", 5: "%", 6: "^", 7: "&", 8: "*", 9: "(", 0: ")", "-": "_", "=": "+", "[": "{", "]": "}", ";": ":", "'": '"', ",": "<", ".": ">", "/": "?" }, DOWN = Object.fromEntries(Object.entries(UP).map(([a, b]) => [b, a]))
-const caps = $$(".cap"), told = $(".told"), bigKey = $("#keys .big"); let shift = false
+const caps = $$(".cap"), means = $("#keys .means"), bigKey = $("#keys .big"); let shift = false
 const upper = c => UP[c] || (c.length === 1 ? c.toUpperCase() : c)
 const capOf = k => caps.find(c => c.dataset.cap === (DOWN[k] || (k.length === 1 ? k.toLowerCase() : k)))
 function showKey(k) {
   const d = KEYS[k], c = capOf(k)
   if (c) { c.classList.add("hit"); setTimeout(() => c.classList.remove("hit"), 260) }
   if (!d) return
-  title(bigKey, d[0]); const b = document.createElement("b"), q = document.createElement("kbd"); q.textContent = k; b.textContent = d[1]; told.replaceChildren(q, " ", b)
+  const q = document.createElement("kbd"); q.textContent = k; bigKey.replaceChildren(q, d[0]); means.textContent = d[1]
 }
 function setShift(v) { shift = v; caps.forEach(c => { const n = c.dataset.cap; if (n.length === 1 && n !== "⇧" && n !== "⌘" && n !== "⌃") { c.textContent = v ? upper(n) : n.toUpperCase(); c.classList.toggle("does-not", !KEYS[v ? upper(n) : n]) } }) }
-function fitKeys() { title(bigKey, bigKey.textContent.trim().replace(/\s+/g, " ")) }
 caps.forEach(c => c.addEventListener("click", () => { const n = c.dataset.cap; if (n === "⇧") { setShift(!shift); showKey("⇧"); return } showKey(shift ? upper(n) : n); if (shift) setShift(false) }))
-setShift(false); bigKey.textContent = "PRESS A KEY"; fitKeys()
+setShift(false); showKey("j")
 
 /* ---------------------------------------------------------------- the page is worked with keys as well */
 $$("[data-k]").forEach(b => b.addEventListener("click", () => { const s = b.closest(".scene").id; if (does[s]) does[s](b.dataset.k) }))
