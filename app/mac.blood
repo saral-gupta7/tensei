@@ -99,9 +99,29 @@ fn on_over(me: u64, m: u64, drag: u64, x: u64) -> u64 { 1 }
 
 @c_fn("tensei_dropped")
 fn on_dropped(me: u64, m: u64, drag: u64, x: u64) -> u64 needs { leaf.Mac } {
-    let kinds = leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), leaf.Mac.kind(c"NSURL"))
-    leaf.put(box_of_mail(), "tensei.sent", leaf.Mac.two(leaf.Mac.ask(drag, leaf.Mac.name(c"draggingPasteboard")), leaf.Mac.name(c"readObjectsForClasses:options:"), kinds, 0))
+    let all = files_on(leaf.Mac.ask(drag, leaf.Mac.name(c"draggingPasteboard")))
+    if leaf.Mac.ask(all, leaf.Mac.name(c"count")) == 0 { return 0 }
+    leaf.put(box_of_mail(), "tensei.sent", all)
+    leaf.put(box_of_mail(), "tensei.at", leaf.Mac.one(drag, leaf.Mac.name(c"valueForKey:"), leaf.theirs("draggingLocation")))
     1
+}
+
+/// The files on a pasteboard. A picture that is no file, as from a page of a browser, becomes one.
+pub fn files_on(board: u64) -> u64 needs { leaf.Mac } {
+    let kinds = leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), leaf.Mac.kind(c"NSURL"))
+    let how = leaf.Mac.ask(leaf.Mac.kind(c"NSMutableDictionary"), leaf.Mac.name(c"dictionary"))
+    leaf.put(how, "NSPasteboardURLReadingFileURLsOnlyKey", leaf.Mac.one(leaf.Mac.kind(c"NSNumber"), leaf.Mac.name(c"numberWithBool:"), 1))
+    let all = leaf.Mac.two(board, leaf.Mac.name(c"readObjectsForClasses:options:"), kinds, how)
+    if leaf.Mac.ask(all, leaf.Mac.name(c"count")) > 0 { return all }
+    for (kind, end) in [("public.png", "png"), ("public.jpeg", "jpg"), ("public.tiff", "tiff")] {
+        let data = leaf.Mac.one(board, leaf.Mac.name(c"dataForType:"), leaf.theirs(kind))
+        if data == 0 { continue }
+        let name = leaf.ours(leaf.Mac.ask(leaf.Mac.ask(leaf.Mac.kind(c"NSUUID"), leaf.Mac.name(c"UUID")), leaf.Mac.name(c"UUIDString")))
+        let dir = leaf.Mac.ask(leaf.Mac.ask(leaf.Mac.kind(c"NSFileManager"), leaf.Mac.name(c"defaultManager")), leaf.Mac.name(c"temporaryDirectory"))
+        let to = leaf.Mac.one(dir, leaf.Mac.name(c"URLByAppendingPathComponent:"), leaf.theirs("tensei-$name.$end"))
+        if leaf.Mac.two(data, leaf.Mac.name(c"writeToURL:atomically:"), to, 1) & 255 != 0 { return leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), to) }
+    }
+    0
 }
 
 fn listen(window: u64) needs { leaf.Mac, Calls } {
@@ -120,11 +140,11 @@ fn listen(window: u64) needs { leaf.Mac, Calls } {
     let _ = Calls.add(class, leaf.Mac.name(c"draggingEntered:"), Calls.over(), c"Q@:@")
     let _ = Calls.add(class, leaf.Mac.name(c"draggingUpdated:"), Calls.over(), c"Q@:@")
     let _ = Calls.add(class, leaf.Mac.name(c"performDragOperation:"), Calls.dropped(), c"B@:@")
-    let _ = leaf.Mac.one(front, leaf.Mac.name(c"registerForDraggedTypes:"), leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), leaf.theirs("public.file-url")))
+    let _ = leaf.Mac.one(front, leaf.Mac.name(c"registerForDraggedTypes:"), leaf.Mac.one(leaf.theirs("public.file-url public.png public.jpeg public.tiff"), leaf.Mac.name(c"componentsSeparatedByString:"), leaf.theirs(" ")))
 }
 
-/// Files that came since the last time.
-pub fn sent() -> Vec<str> needs { leaf.Mac } {
+/// Files that came since the last time, and where in the window they were dropped, from its lower left.
+pub fn sent() -> (Vec<str>, Option<(f64, f64)>) needs { leaf.Mac } {
     let out: Vec<str> = []
     let pool = leaf.Mac.hold()
     let mail = box_of_mail()
@@ -133,7 +153,23 @@ pub fn sent() -> Vec<str> needs { leaf.Mac } {
         let p = leaf.ours(leaf.Mac.ask(leaf.Mac.one(all, leaf.Mac.name(c"objectAtIndex:"), i), leaf.Mac.name(c"path")))
         if p.starts_with("/") { out.push(p) }
     }
-    if all != 0 { let _ = leaf.Mac.one(mail, leaf.Mac.name(c"removeObjectForKey:"), leaf.theirs("tensei.sent")) }
+    let at: Option<(f64, f64)> = .None
+    if all != 0 {
+        at = point_in(leaf.ours(leaf.Mac.one(mail, leaf.Mac.name(c"objectForKey:"), leaf.theirs("tensei.at"))))
+        for k in ["tensei.sent", "tensei.at"] { let _ = leaf.Mac.one(mail, leaf.Mac.name(c"removeObjectForKey:"), leaf.theirs(k)) }
+    }
     leaf.Mac.free(pool)
-    out
+    (out, at)
+}
+
+/// The two numbers in “NSPoint: {12.5, -3}”, which is how the Mac says a place.
+fn point_in(t: str) -> Option<(f64, f64)> {
+    let a = t.split("{")
+    if a.len() != 2 { return .None }
+    let b = a[1].replace("}", "").split(",")
+    if b.len() != 2 { return .None }
+    let x = (try std.num.parse_f64(b[0].trim())).ok()
+    let y = (try std.num.parse_f64(b[1].trim())).ok()
+    if x is .Some(p) { if y is .Some(q) { return .Some((p, q)) } }
+    .None
 }

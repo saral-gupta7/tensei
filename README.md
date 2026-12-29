@@ -19,6 +19,7 @@
 - **Read.** Scroll, jump, search, follow links by letters, trim margins, one page, two, or all in a row. It remembers where you were, and reads a file again when it changes on disk.
 - **Mark.** Highlight, underline, strike out and comment. Draw with a pen, a thin arrow or a frame, or write on the page. Other readers can open and change these marks.
 - **Sign.** Draw a signature or take it from a photo, whose paper is removed. It is a picture, not a certificate.
+- **Pictures.** Drop one on the page, paste it, or press `I` or the button. Move it with the pointer and pull a corner to size it. Once the file is saved it is part of the page.
 - **Cover for good.** `X` takes the words out of the file when you save. The page becomes a picture, with the other words still under it.
 - **Pages.** Cut, copy, paste, turn, move and merge them.
 - **Export.** PDF, pictures, text or notes. Choose how hard a PDF is pressed, or type the size it may have.
@@ -52,6 +53,7 @@
 | `v`, then `w` `)` `}` | choose words |
 | `s` `_` `-` `c` `y` `X` | highlight, underline, strike out, comment, copy, cover |
 | `e`, then `p` `A` `s` `i` `S` `X` | pen, arrow, frame, words, signature, cover |
+| `I` | put a picture on the page |
 | `x` | capture a part of the page |
 | `Tab`, `Space` | next field of a form, tick it |
 | `gn`, `:notes` | marks in a list, or as Markdown |
@@ -64,10 +66,13 @@
 | in the library: `O` `r` `d` | sort, rename, bin |
 | `go` | read a scan |
 | `qa` `@a` `.`, `:map` | record, play, once more, keys of your own |
+| `:update` | look for a newer Tensei |
 
 ## Your files
 
-Before Tensei changes a file for the first time it puts a copy away in `~/.local/state/tensei/originals`; `:restore` brings it back. If a size cannot be reached, the file stays as it was. Nothing leaves your Mac.
+Before Tensei changes a file for the first time it puts a copy away in `~/.local/state/tensei/originals`; `:restore` brings it back. If a size cannot be reached, the file stays as it was.
+
+Your files never leave your Mac. Tensei goes online only to ask GitHub for the newest version, and only when you tell it to with `:update`. It can look at every start; that is off until you turn it on in the settings.
 
 A file with a password keeps it when saved, but the Mac’s own PDF writer locks with a 128-bit key, which is weaker than the 256 bits some files have.
 

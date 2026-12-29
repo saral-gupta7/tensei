@@ -1,0 +1,50 @@
+/// Whether there is a newer Tensei. This is the only thing that goes online, and only when it is asked to.
+namespace tensei
+
+const RELEASES: str = "https://github.com/saral-gupta7/tensei/releases"
+pub const NEWEST: str = "https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg"
+
+/// The version an address like …/releases/tag/v0.1.2 ends in, or nothing.
+pub fn version_in(url: str) -> str {
+    let w = url.trim().split("/releases/tag/v")
+    if w.len() != 2 || w[1].is_empty() || w[1].len() > 20 { return "" }
+    for i in 0..w[1].len() { let c = w[1].byte(i); if !(c >= '0' && c <= '9' || c == '.') { return "" } }
+    w[1].clone()
+}
+
+/// Number by number: 0.1.10 is newer than 0.1.9.
+pub fn is_newer(a: str, than: str) -> bool {
+    let x = a.split(".")
+    let y = than.split(".")
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let p = if i < x.len() { std.num.parse_u64(x[i]) ?? 0 } else { 0 }
+        let q = if i < y.len() { std.num.parse_u64(y[i]) ?? 0 } else { 0 }
+        if p != q { return p > q }
+    }
+    false
+}
+
+/// GitHub sends whoever asks for the latest release on to the page of that version. Nothing is said about this Mac.
+fn newest_version() -> str needs { std.sys.Process } {
+    let c = std.sys.command("/usr/bin/curl")
+    for a in ["-q", "-s", "-m", "15", "-A", "tensei", "-o", "/dev/null", "-w", "%{redirect_url}", "$RELEASES/latest"] { std.sys.arg(mut c, a) }
+    c.timeout_ns = 20_000_000_000
+    try { version_in(std.sys.Process.run(c)?.stdout) } catch { _ => "" }
+}
+
+/// `asked`: somebody waits for the answer. Otherwise only good news is told.
+pub fn Session.check_update(mut s: Session, asked: bool) {
+    if asked { s.doing = "Asking GitHub for the newest version…" }
+    s.queue.push(.Newest { asked })
+    s.rev += 1
+}
+
+fn Session.take_newest(mut s: Session, version: str, asked: bool) {
+    if asked { s.doing = "" }
+    if version.is_empty() { if asked { s.warn("GitHub couldn’t be reached. Try again later") }; return }
+    if !is_newer(version, s.version) { if asked { s.say("Tensei ${s.version} is the newest") }; return }
+    if s.mode is .Settings { s.uncover() }
+    if !asked || s.over() { s.say("Tensei $version is out. :update gets it"); return }
+    s.doubt = .Newer(version.clone())
+    s.cover(.Sure)
+}

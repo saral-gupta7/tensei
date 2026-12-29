@@ -3,7 +3,7 @@ namespace tensei
 
 /// What the pointer holds on to between going down and coming up.
 @derive(Copy, Eq)
-pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Link(u64) }
+pub enum Grab { None, Words(Spot2), Draw, Carry, Part, PartCarry, Link(u64), Corner(leaf.P2) }
 
 @derive(Copy, Eq)
 pub enum Poke { Down, Move, Up }
@@ -378,6 +378,7 @@ fn Session.new_mark(s: Session, t: leaf.Sort, turn: u64) -> leaf.Mark { leaf.Mar
 /// Gives the picked mark another colour, or what will be drawn next.
 pub fn Session.dye(mut s: Session, h: u64) {
     if h >= HUES.len() { return }
+    if s.picked_there() is .Some((d, p, i)) { if s.docs[d].sheets[p].marks[i].sort is .Image { s.say("A picture keeps its colours"); return } }
     let sort: leaf.Sort = if s.picked_there() is .Some((d, p, i)) { s.docs[d].keep(); s.docs[d].sheets[p].marks[i].tint = HUES[h]; s.docs[d].sheets[p].marks[i].sort } else if s.tool is .Some(t) { t } else if s.mode is .Select { .Glow } else { .Pen }
     match sort { .Glow => s.hue_glow = h, .Text | .Sign => s.hue_text = h, _ => s.hue_line = h }
     s.rev += 1
@@ -617,6 +618,7 @@ fn Session.poke_down(mut s: Session, d: u64, p: u64, at: leaf.P2, clicks: u32, a
             s.rev += 1
             return
         }
+        if s.corner_at(p, at, far) is .Some(o) { s.grab = .Corner(o); s.rev += 1; return }
         if s.mark_at(d, p, at) is .Some(i) { s.picked = .Some((p, i)); s.grab = .Carry; if clicks == 2 { s.grab = .None; s.write_on() }; s.rev += 1; return }
         s.picked = .None
         s.rev += 1
@@ -672,6 +674,13 @@ fn Session.poke_move(mut s: Session, d: u64, p: u64, at: leaf.P2, add: bool) {
             s.docs[d].rev += 1
             s.from = at
         }
+        .Corner(o) => if s.picked_there() is .Some((_, q, i)) {
+            if q != p { return }
+            if first { s.docs[d].keep() }
+            let a = s.docs[d].sheets[p].marks[i].areas[0]
+            s.docs[d].sheets[p].marks[i].areas = [stretched(a, o, at)]
+            s.docs[d].rev += 1
+        }
         .Part => { let a = g.seen(s.from); let b = g.seen(at); if s.snip is .Some((q, _)) { if q == p { s.snip = .Some((p, in_page(g, leaf.area_of(a, b)))) } } }
         .PartCarry => { let a = g.seen(s.from); let b = g.seen(at); s.shift_part(b.x - a.x, b.y - a.y); s.from = at }
         _ => ()
@@ -695,7 +704,7 @@ fn Session.poke_up(mut s: Session, d: u64, p: u64, at: leaf.P2) needs { std.sys.
             if m.sort is .Pen { s.picked = .None }
         }
         .Part => if !s.moved { s.snip = .None }
-        .Carry => if s.moved { s.list_notes() }
+        .Carry | .Corner(_) => if s.moved { s.list_notes() }
         _ => ()
     }
     s.rev += 1

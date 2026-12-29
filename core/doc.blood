@@ -115,7 +115,7 @@ pub fn sign_of(s: leaf.Sheet) -> u64 {
     std.hash.xxh64(t, 1)
 }
 
-pub fn kind_word(s: leaf.Sort) -> str { match s { .Glow => "Highlight", .Under => "Underline", .Strike => "Strike out", .Pen => "Drawing", .Arrow => "Arrow", .Frame => "Frame", .Text => "Text", .Sign => "Signature", .Hide => "Redaction", .Smear => "Blur" } }
+pub fn kind_word(s: leaf.Sort) -> str { match s { .Glow => "Highlight", .Under => "Underline", .Strike => "Strike out", .Pen => "Drawing", .Arrow => "Arrow", .Frame => "Frame", .Text => "Text", .Sign => "Signature", .Image => "Picture", .Hide => "Redaction", .Smear => "Blur" } }
 
 // ---------------------------------------------------------------- searching
 

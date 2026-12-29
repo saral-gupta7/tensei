@@ -23,6 +23,9 @@ fn Desk.build(mut d: Desk, files: [File], sheets: [Sheet], all: bool) -> u64 nee
     let used: Vec<bool> = Vec.filled(n, false)
     let others: Vec<u64> = Vec.filled(files.len(), 0)
     let pages: Vec<u64> = []
+    // The Mac forgets where chapters and links lead as soon as a page is taken out, so that is written down first.
+    let trails: Vec<Trail> = []
+    if !same || inky(sheets) { let root = Mac.ask(doc, Mac.name(c"outlineRoot")); if root != 0 { chapter_trails(doc, root, 0, mut trails) } }
     let ok = true
     for s in sheets {
         let p: u64 = 0
@@ -37,6 +40,7 @@ fn Desk.build(mut d: Desk, files: [File], sheets: [Sheet], all: bool) -> u64 nee
             if q == 0 { ok = false; break }
             p = Mac.ask(q, Mac.name(c"copy"))
         }
+        if !same || inky(sheets) { link_trails(if s.file == 0 { doc } else { others[s.file] }, s.file, if s.file == 0 { own[s.page] } else { page_of(others[s.file], s.page) }, p, mut trails) }
         let g = geo_of(p)
         if needs_ink(s) { let anew = burnt(p, s, g); if anew != 0 { Mac.drop(p); p = anew } else { ok = false } } else { let_go(p, s) }
         for m in s.marks { note(p, m) }
@@ -47,7 +51,15 @@ fn Desk.build(mut d: Desk, files: [File], sheets: [Sheet], all: bool) -> u64 nee
     if ok && !same {
         for i in 0..n { let _ = Mac.one(doc, Mac.name(c"removePageAtIndex:"), n - 1 - i) }
         for i in 0..pages.len() { let _ = Mac.two(doc, Mac.name(c"insertPage:atIndex:"), pages[i], i) }
+        for i in 0..trails.len() {
+            // The last ones first: a chapter goes only once nothing is left under it.
+            let q = trails[trails.len() - 1 - i]
+            let to: u64 = 0
+            for k in 0..sheets.len() { if to == 0 && sheets[k].file == q.file && sheets[k].page == q.page { to = pages[k] } }
+            lead(q, to)
+        }
     }
+    for q in trails { Mac.drop(q.who) }
     for p in pages { Mac.drop(p) }
     for p in own { Mac.drop(p) }
     for o in others { if o != 0 { Mac.drop(o) } }
@@ -55,13 +67,71 @@ fn Desk.build(mut d: Desk, files: [File], sheets: [Sheet], all: bool) -> u64 nee
     doc
 }
 
+/// A chapter or a link, and the place it leads to.
+@derive(Copy)
+struct Trail { who: u64, chapter: bool, file: u64, page: u64, x: f64, y: f64 }
+
+fn inky(sheets: [Sheet]) -> bool { for s in sheets { if needs_ink(s) { return true } }; false }
+
+/// Where something of theirs leads, be it said outright or as something to do.
+fn led_by(o: u64) -> u64 needs { Mac } {
+    let to = Mac.ask(o, Mac.name(c"destination"))
+    if to != 0 { return to }
+    let does = Mac.ask(o, Mac.name(c"action"))
+    if does != 0 && knows(does, Mac.name(c"destination")) { Mac.ask(does, Mac.name(c"destination")) } else { 0 }
+}
+
+fn trail(doc: u64, from: u64, who: u64, chapter: bool, file: u64) -> Option<Trail> needs { Mac } {
+    let to = led_by(from)
+    let .Some((page, _)) = goes(doc, to) else { return .None }
+    let p = Mac.place(to, ways(c"PDFDestination", c"point"), 0)
+    .Some(Trail { who: Mac.keep(who), chapter, file, page, x: p.x, y: p.y })
+}
+
+fn chapter_trails(doc: u64, o: u64, deep: u64, mut out: Vec<Trail>) needs { Mac } {
+    if deep > 32 { return }
+    for i in 0..Mac.ask(o, Mac.name(c"numberOfChildren")) {
+        let c = Mac.one(o, Mac.name(c"childAtIndex:"), i)
+        if trail(doc, c, c, true, 0) is .Some(q) { out.push(q) }
+        chapter_trails(doc, c, deep + 1, mut out)
+    }
+}
+
+/// `page` may be a copy of `from`, which has the same links in the same order.
+fn link_trails(doc: u64, file: u64, from: u64, page: u64, mut out: Vec<Trail>) needs { Mac } {
+    let all = Mac.ask(from, Mac.name(c"annotations"))
+    let mine = Mac.ask(page, Mac.name(c"annotations"))
+    if count(all) != count(mine) { return }
+    for i in 0..count(all) {
+        let a = item(all, i)
+        if ours(Mac.ask(a, Mac.name(c"type"))) != "Link" || Mac.ask(a, Mac.name(c"URL")) != 0 { continue }
+        if trail(doc, a, item(mine, i), false, file) is .Some(q) { out.push(q) }
+    }
+}
+
+/// Leads there again. What led to a page that is gone goes as well.
+fn lead(q: Trail, to: u64) needs { Mac } {
+    if to == 0 {
+        if !q.chapter { let p = Mac.ask(q.who, Mac.name(c"page")); if p != 0 { let _ = Mac.one(p, Mac.name(c"removeAnnotation:"), q.who) } }
+        else if Mac.ask(q.who, Mac.name(c"numberOfChildren")) == 0 { let _ = Mac.ask(q.who, Mac.name(c"removeFromParent")) }
+        else { let _ = Mac.one(q.who, Mac.name(c"setDestination:"), Mac.ask(Mac.one(q.who, Mac.name(c"childAtIndex:"), 0), Mac.name(c"destination"))) }
+        return
+    }
+    let c = Mac.kind(c"PDFDestination")
+    let of: [u64; 2] = [Mac.ask(c, Mac.name(c"alloc")), c]
+    let d = Mac.made(of, Mac.name(c"initWithPage:atPoint:"), q.x, q.y, 0.0, 0.0, to, 0)
+    if d == 0 { return }
+    let _ = Mac.one(q.who, Mac.name(c"setDestination:"), d)
+    Mac.drop(d)
+}
+
 /// Whether something has to go into the page itself, and not lie on it.
 fn needs_ink(s: Sheet) -> bool {
     if s.words.len() > 0 { return true }
-    for m in s.marks { if m.sort is .Hide || m.sort is .Sign && !m.file.is_empty() || m.sort is .Text && m.turn % 4 != 0 { return true } }
+    for m in s.marks { if inked(m) { return true } }
     false
 }
-fn inked(m: Mark) -> bool { m.sort is .Hide || m.sort is .Sign && !m.file.is_empty() || m.sort is .Text && m.turn % 4 != 0 }
+fn inked(m: Mark) -> bool { m.sort is .Hide || !m.file.is_empty() || m.sort is .Text && m.turn % 4 != 0 }
 
 /// Takes away the marks that are to go, and fills in the form.
 fn let_go(p: u64, s: Sheet) needs { Mac } {
@@ -148,13 +218,14 @@ fn burnt(p: u64, s: Sheet, g: Geo) -> u64 needs { Mac } {
     if hides.len() > 0 {
         let flat = Geo { turn: 0, ..g }
         let l = Look { k: SHARP, w: (g.w * SHARP).ceil().to_u64(), h: (g.h * SHARP).ceil().to_u64() }
-        let img = flattened(page, flat, l, hides)
+        let img = flattened(page, flat, l, s.marks)
         if img == 0 { Mac.end(ctx); Mac.close(ctx); Mac.drop(ctx); return 0 }
         Mac.lay(ctx, g.x, g.y, g.w, g.h, img)
         Mac.drop(img)
         under(ctx, seen_words(p, hides))
     } else { Mac.push(ctx); Mac.page(ctx, page); Mac.pop(ctx) }
-    for m in s.marks { if inked(m) { paint(ctx, m, false) } }
+    // Pictures are in it already when something is covered: a cover over one has to take it out as well.
+    for m in s.marks { if inked(m) && (hides.len() == 0 || m.file.is_empty() && !(m.sort is .Hide)) { paint(ctx, m, false) } }
     if s.words.len() > 0 { let free: Vec<Said> = []; for w in s.words { if !touches(hides, w.at) { free.push(w.clone()) } }; under(ctx, free) }
     Mac.end(ctx)
     Mac.close(ctx)
@@ -181,7 +252,7 @@ fn burnt(p: u64, s: Sheet, g: Geo) -> u64 needs { Mac } {
 fn touches(all: [Area], a: Area) -> bool { for h in all { let q = h.meet(a); if q.w > 0.0 && q.h > 0.0 { return true } }; false }
 
 /// A page as one picture, with the covers in it. It goes through JPEG, or the file would be many times as large.
-fn flattened(page: u64, g: Geo, l: Look, hides: [Area]) -> u64 needs { Mac } {
+fn flattened(page: u64, g: Geo, l: Look, marks: [Mark]) -> u64 needs { Mac } {
     let px: Vec<u8> = Vec.filled(l.w * l.h * 4, 255)
     let sp = srgb()
     let ctx = Mac.canvas(mut px, l.w, l.h, 8, l.w * 4, sp, 5)
@@ -191,8 +262,7 @@ fn flattened(page: u64, g: Geo, l: Look, hides: [Area]) -> u64 needs { Mac } {
     Mac.push(ctx)
     Mac.concat(ctx, m)
     Mac.page(ctx, page)
-    Mac.ink(ctx, 0.0, 0.0, 0.0, 1.0)
-    for a in hides { Mac.fill(ctx, a.x, a.y, a.w, a.h) }
+    for m in marks { if m.sort is .Hide || !m.file.is_empty() { paint(ctx, m, false) } }
     Mac.pop(ctx)
     let shot = Mac.shot(ctx)
     Mac.drop(ctx)
@@ -467,6 +537,30 @@ pub fn decode(path: str, most: u64) -> Option<image.Image> needs { Mac } {
     Mac.free(pool)
     loosen(mut px)
     .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px })
+}
+
+/// A picture made ready to be put on pages: the right way up, at most `most` pixels wide and tall, and as a JPEG unless
+/// something shines through it. Gives its bytes, how such a file ends, and how wide and tall it is.
+pub fn prepared(path: str, most: u64) -> Option<(Vec<u8>, str, u64, u64)> needs { Mac } {
+    let pool = Mac.hold()
+    let data = Mac.one(Mac.kind(c"NSData"), Mac.name(c"dataWithContentsOfFile:"), theirs(path))
+    let src = if data != 0 { Mac.source(data, 0) } else { 0 }
+    if src == 0 { Mac.free(pool); return .None }
+    let how = table()
+    put(how, "kCGImageSourceCreateThumbnailWithTransform", yes(true))
+    put(how, "kCGImageSourceCreateThumbnailFromImageAlways", yes(true))
+    put(how, "kCGImageSourceThumbnailMaxPixelSize", number(most.to_f64()))
+    let img = Mac.small(src, 0, how)
+    Mac.drop(src)
+    if img == 0 { Mac.free(pool); return .None }
+    let (w, h) = (Mac.wide(img), Mac.tall(img))
+    // 0, 5 and 6 are kinds without anything clear in them.
+    let solid = match Mac.clear(img) { 0 | 5 | 6 => true, _ => false }
+    let out = bytes_of(coded(img, if solid { "public.jpeg" } else { "public.png" }, 0.92))
+    Mac.drop(img)
+    Mac.free(pool)
+    if out.len() == 0 || w == 0 || h == 0 { return .None }
+    .Some((out, if solid { "jpg" } else { "png" }, w, h))
 }
 
 /// Reads the words in a picture of a page. `g` is the page, so that they come back in its own places.

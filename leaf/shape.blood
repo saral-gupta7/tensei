@@ -59,7 +59,7 @@ pub fn Geo.real_area(g: Geo, a: Area) -> Area { area_of(g.real(p2(a.x, a.y)), g.
 
 /// Kinds of marks. `Glow` is a highlight and `Hide` covers for good; `Smear` only goes on pictures.
 @derive(Copy, Eq)
-pub enum Sort { Glow, Under, Strike, Pen, Arrow, Frame, Text, Sign, Hide, Smear }
+pub enum Sort { Glow, Under, Strike, Pen, Arrow, Frame, Text, Sign, Image, Hide, Smear }
 
 /// One mark. What it is made of depends on its kind: `areas` for those that lie on words and for frames, `lines` for what
 /// is drawn by hand, and `text` for what is written. A highlight with `text` is a comment.
@@ -73,7 +73,7 @@ pub struct Mark {
     pub size: f64 = 1.5
     /// Quarter turns of the page when words were put on it.
     pub turn: u64 = 0
-    /// The picture of a signature.
+    /// The picture of a signature, or the one that was put on the page.
     pub file: str = ""
     /// The words it lies on, for lists.
     pub quote: str = ""

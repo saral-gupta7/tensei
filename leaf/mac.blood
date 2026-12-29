@@ -83,6 +83,8 @@ pub shareable extern service Mac {
 
     fn source(data: u64, how: u64) -> u64 = "CGImageSourceCreateWithData";
     fn whole(src: u64, i: u64, how: u64) -> u64 = "CGImageSourceCreateImageAtIndex";
+    fn small(src: u64, i: u64, how: u64) -> u64 = "CGImageSourceCreateThumbnailAtIndex";
+    fn clear(img: u64) -> u32 = "CGImageGetAlphaInfo";
     fn writer(into: u64, kind: u64, n: u64, how: u64) -> u64 = "CGImageDestinationCreateWithData";
     fn add(to: u64, img: u64, how: u64) = "CGImageDestinationAddImage";
     fn done(to: u64) -> u8 = "CGImageDestinationFinalize";

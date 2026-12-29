@@ -206,7 +206,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.1.2"
 
 priv const USAGE: str = "Tensei, for reading PDFs and writing on them
 
@@ -281,6 +281,7 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, leaf.Mac,
     let state = "${std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "$home/.local/state"}/tensei"
     let s = tensei.new_session()
     s.tilde = home.clone()
+    s.version = VERSION
     // A picture of the window knows nothing, and leaves nothing behind.
     let seen = quiet || s.read_state(state)
     if !quiet { s.read_rc("${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/tensei") }
@@ -332,6 +333,8 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, leaf.Mac,
         return if ok { 0 } else { 1 }
     }
     a.first = tensei.keys_of(keys)
+    tensei.sweep_pictures(state, std.sys.Clock.wall().ns.to_u64())
+    if a.f.s.set.updates { a.f.s.check_update(false) }
     a.times = times
     a.born = born
     let jobs: std.sync.Channel<tensei.Job> = std.sync.Channel.new(0)
@@ -355,7 +358,7 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, leaf.Mac,
 }
 
 /// Lays out and does what is wanted for it, until nothing is missing.
-fn App.settle(mut a: App, mut sh: ui.Window, mut desk: leaf.Desk) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+fn App.settle(mut a: App, mut sh: ui.Window, mut desk: leaf.Desk) needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } {
     for _ in 0..12u64 {
         a.f.lay(mut sh)
         let j = a.f.s.studio_wants()
@@ -390,6 +393,8 @@ fn App.took(mut a: App, mut sh: ui.Window, move q: tensei.Done) needs { ui.Windo
         .Grep { turn, path, found, n } => a.f.s.arrive(.Grep { turn, path, found, n })
         .Meaning { word, said } => a.f.s.arrive(.Meaning { word, said })
         .Ink { to, ok } => a.f.s.arrive(.Ink { to, ok })
+        .Picture { doc, page, at, nth, to, name, w, h } => a.f.s.arrive(.Picture { doc, page, at, nth, to, name, w, h })
+        .Newest { version, asked } => a.f.s.arrive(.Newest { version, asked })
     }
 }
 
@@ -486,8 +491,9 @@ fn live(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>, jobs: std.sync.Cha
         if now > looked + 150_000_000 {
             looked = now
             let asked = tensei.take_note(home, std.sys.Clock.wall().ns.to_u64())
-            for p in sent() { asked.push(p.clone()) }
-            if asked.len() > 0 { a.f.s.open(asked); come_forward(); a.lost = true }
+            let (came, at) = sent()
+            for p in came { asked.push(p.clone()) }
+            if asked.len() > 0 { a.dropped(asked, at); come_forward(); a.lost = true }
             a.link_in()
         }
         if a.first.len() > 0 && out == 0 && now > a.first_at && a.f.s.queue.len() == 0 && (if a.f.s.di() is .Some(d) { a.f.s.docs[d].ready || a.f.s.docs[d].locked } else { true }) {
@@ -615,6 +621,20 @@ fn App.view_at(a: App, x: f64, y: f64) -> Option<u64> {
     if !a.f.s.reading() || a.f.s.base() is .Grid { return .None }
     for i in 0..a.f.s.views.len() { if a.f.s.pane_box(a.f.s.views[i].pane).holds(x, y) && a.f.s.views[i].pages.len() > 0 { return .Some(i) } }
     .None
+}
+
+/// Files that came from outside. `at` is where in the window they were dropped, from its foot.
+fn App.dropped(mut a: App, files: Vec<str>, at: Option<(f64, f64)>) needs { std.sys.Fs } {
+    let spot: Option<(u64, leaf.P2)> = .None
+    if at is .Some((x, y0)) {
+        let y = a.f.h - y0
+        if a.view_at(x, y) is .Some(v) {
+            a.f.s.focus_on(a.f.s.views[v].pane)
+            if a.f.s.doc_no(a.f.s.views[v].doc) is .Some(d) { spot = .Some(a.page_at(v, d, x, y)) }
+        }
+    }
+    a.f.s.receive(files, spot)
+    a.f.fit()
 }
 
 /// The shape the pointer has where it is, and whether it is the fine cross.
@@ -857,7 +877,7 @@ fn App.answer(mut a: App, sh: ui.Window) needs { std.sys.Host, std.tasks.Tasks, 
                 if sh.clipboard_read() is .Some(t) { a.write(if a.f.s.mode is .Note { t } else { t.replace("\n", " ") }) }
             } else {
                 let files: Vec<str> = try { ui.desktop.clipboard_read_files()? } catch { _ => [] }
-                if files.len() > 0 { a.f.s.open(files) } else { a.f.s.say("No PDFs have been copied") }
+                if files.len() > 0 { a.f.s.receive(files, .None) } else { a.f.s.say("No files have been copied") }
             }
             .Trash(all) => { let gone = tensei.throw_away(all); a.f.s.binned(gone, all.len()) }
             .Open(u) => if !tensei.ran(["/usr/bin/open", u.clone()]) { a.f.s.warn("$u couldn’t be opened") }
@@ -866,12 +886,12 @@ fn App.answer(mut a: App, sh: ui.Window) needs { std.sys.Host, std.tasks.Tasks, 
             .Full => a.mac.make_whole()
             .Link(on) => a.link(on)
             .Pick(what) => {
-                let title = match what { .Read => "Open PDFs", .Merge => "Put in another PDF", .Ink => "A photo of your signature" }
-                let got: Option<Vec<str>> = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some(title), prompt: .Some("Open"), can_choose_directories: what is .Read, allows_multiple: !(what is .Ink) })? } catch { _ => .None }
+                let title = match what { .Read => "Open PDFs", .Merge => "Put in another PDF", .Ink => "A photo of your signature", .Image => "Put a picture on the page" }
+                let got: Option<Vec<str>> = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some(title), prompt: .Some("Open"), can_choose_directories: what is .Read, allows_multiple: !(what is .Ink), allowed_extensions: if what is .Image { tensei.picture_kinds() } else { [] } })? } catch { _ => .None }
                 a.lost = true
                 a.down = false
                 a.f.held = .None
-                if got is .Some(files) { if files.len() > 0 { match what { .Read => a.f.s.open(files), .Merge => for f in files { a.f.s.merge(f) }, .Ink => a.f.s.ink_from(files[0]) } } }
+                if got is .Some(files) { if files.len() > 0 { match what { .Read => a.f.s.open(files), .Merge => for f in files { a.f.s.merge(f) }, .Ink => a.f.s.ink_from(files[0]), .Image => a.f.s.add_pictures(files, .None) } } }
             }
         }
         a.f.s.rev += 1

@@ -128,6 +128,11 @@ fn Face.settings(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
             f.fill(b, Fill { tint: if yes { th.accent } else { tensei.mix(th.panel, th.text, 0.18) }, corner: 9.0 })
             f.slide_fill("knob$i", box(if yes { b.x + 16.0 } else { b.x + 2.0 }, b.y + 2.0, 14.0, 14.0), Fill { tint: if yes { ink_on(th.accent) } else { 0xffffff }, corner: 7.0, lift: 0.08 })
             room -= 44.0
+        } else if i == tensei.ASKS_VERSION {
+            // Nothing to go through, only something to press.
+            let q = wide(sh, word, 12.0, MEDIUM)
+            let _ = f.words(sh, right - q, mid, q + 4.0, word, 12.0, MEDIUM, th.accent)
+            room -= q + 12.0
         } else {
             let _ = f.button_icon(mut sh, box(right - 22.0, mid - 11.0, 22.0, 22.0), "more", false, .More(i))
             let q = wide(sh, word, 12.0, MEDIUM)
@@ -270,6 +275,7 @@ fn Face.sure(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
         .Close(_) => ("Save what you did to “$name”?", "The original is kept either way.", "Don’t save", "Cancel", true)
         .Quit => ("Save what you did to “$name”?", "The original is kept either way.", "Don’t save", "Cancel", true)
         .Restore(_, _) => ("Put “$name” back the way it was?", "All marks that were saved since go.", "Put it back", "Leave it", false)
+        .Newer(v) => ("Tensei $v is out", "You have ${f.s.version}. The new one goes in its place.", "Download", "Later", false)
         .Pages(_) => ("Cut these pages?", "u brings them back.", "Cut", "Keep", false)
     }
     let w = tensei.clampf(wide(sh, q, 14.5, BOLD) + 48.0, 390.0, std.f64.max(f.w - 60.0, 340.0))

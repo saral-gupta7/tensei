@@ -31,6 +31,9 @@ pub enum Job {
     Paint { slot: u64, theme: u64, w: u64, h: u64 }
     /// A photo of a signature, made into one.
     Ink { path: str, to: str }
+    /// A picture for a page, made ready and kept in `dir`.
+    Picture { doc: u64, page: u64, at: leaf.P2, nth: u64, path: str, dir: str }
+    Newest { asked: bool }
 }
 
 /// A line found in a file: the page, and what stands round it.
@@ -53,10 +56,12 @@ pub enum Done {
     Grep { turn: u64, path: str, found: Vec<Found>, n: u64 }
     Meaning { word: str, said: str }
     Ink { to: str, ok: bool }
+    Picture { doc: u64, page: u64, at: leaf.P2, nth: u64, to: str, name: str, w: u64, h: u64 }
+    Newest { version: str, asked: bool }
 }
 
 /// Does one job.
-pub fn work(mut d: leaf.Desk, move j: Job) -> Done needs { leaf.Mac, std.sys.Fs } {
+pub fn work(mut d: leaf.Desk, move j: Job) -> Done needs { leaf.Mac, std.sys.Fs, std.sys.Process } {
     match move j {
         .Facts { doc, nth, file } => { let facts = d.facts(file); .Facts { doc, nth, facts } }
         .Page { slot, stamp, file, sheet, geo, look } => { let pic = d.draw(file, sheet, geo, look); .Pic { slot, stamp, pic } }
@@ -162,6 +167,19 @@ pub fn work(mut d: leaf.Desk, move j: Job) -> Done needs { leaf.Mac, std.sys.Fs 
         }
         .Meaning { word } => .Meaning { word: word.clone(), said: leaf.meaning(word) }
         .Paint { slot, theme, w, h } => .Pic { slot, stamp: theme + 1, pic: .Some(painting(theme, w, h)) }
+        .Picture { doc, page, at, nth, path, dir } => {
+            // Enough for a page of paper at 300 dots to the inch.
+            let got = leaf.prepared(path, 3300)
+            let to = ""
+            let (w, h) = (0u64, 0u64)
+            if got is .Some((b, end, a, c)) {
+                to = "$dir/${std.hash.xxh64(b, 1)}.$end"
+                let ok = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(to, b)?; true } catch { _ => false }
+                if ok { w = a; h = c }
+            }
+            .Picture { doc, page, at, nth, to, name: name_of(path), w, h }
+        }
+        .Newest { asked } => .Newest { version: newest_version(), asked }
         .Ink { path, to } => {
             let ok = false
             if leaf.decode(path, 1600) is .Some(i) { if leaf.only_ink(i) is .Some(q) { let b = leaf.encode(q, "png", 1.0); ok = b.len() > 0 && (try std.sys.Fs.write_atomic(to, b)).ok() is .Some(_) } }
@@ -206,7 +224,7 @@ pub fn smaller(p: image.Image, k: f64) -> image.Image {
 }
 
 /// A worker: takes jobs until there are no more to come.
-pub fn hand(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { leaf.Mac, std.sys.Fs, std.tasks.Tasks } {
+pub fn hand(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { leaf.Mac, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let d = leaf.Desk {}
     loop {
         let got = (try jobs.recv()).ok()

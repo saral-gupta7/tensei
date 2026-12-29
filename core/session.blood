@@ -19,14 +19,14 @@ pub struct Row { pub label: str, pub note: str = "", pub does: str = "", pub at:
 pub enum Ask { Copy(str), CopyPic(image.Image), Open(str), Reveal(str), Pick(Picked), Print(str, str), Trash(Vec<str>), Paste, Full, Link(bool) }
 /// What a file is picked for.
 @derive(Copy, Eq)
-pub enum Picked { Read, Merge, Ink }
+pub enum Picked { Read, Merge, Ink, Image }
 
 /// What is written into the small card.
 @derive(Copy, Eq)
 pub enum For { Comment(u64, u64), Words(u64, u64), Field(u64, u64), Place(u64), Merge }
 
 /// What waits for a yes.
-pub enum Doubt { Trash(Vec<str>), Close(u64), Quit, Pages(Vec<u64>), Restore(str, str) }
+pub enum Doubt { Trash(Vec<str>), Close(u64), Quit, Pages(Vec<u64>), Restore(str, str), Newer(str) }
 
 pub struct Set {
     pub theme: u64 = 0
@@ -40,6 +40,8 @@ pub struct Set {
     pub fit: Fit = .Auto
     pub places: bool = true
     pub keeps: bool = true
+    /// Whether it looks for a newer Tensei each time it is started.
+    pub updates: bool = false
 }
 
 /// Letters that are chosen: from one to the other, both of them in it.
@@ -181,6 +183,8 @@ pub struct Session {
     read_todo: Vec<(u64, u64)> = []
     pub read_left: u64 = 0
 
+    /// Which Tensei this is.
+    pub version: str = "0"
     pub note: str = ""
     pub bad: bool = false
     pub doing: str = ""
@@ -482,6 +486,8 @@ pub fn Session.arrive(mut s: Session, move q: Done) needs { std.sys.Fs } {
             let _ = n
             if s.mode is .Menu && s.rack is .Words { s.rows = s.grep_rows.clone() }
         }
+        .Picture { doc, page, at, nth, to, name, w, h } => { s.doing = ""; if w == 0 { s.warn("“$name” isn’t a picture that can be read") } else { s.put_picture(doc, page, at, nth, to, w.to_f64(), h.to_f64()) } }
+        .Newest { version, asked } => s.take_newest(version, asked)
         .Meaning { word, said } => { s.doing = ""; if said.is_empty() { s.say("No dictionary knows “$word”") } else { s.meaning = "$word\n${senses(said)}"; s.help_at = 0 } }
         .Ink { to, ok } => { s.doing = ""; if ok { s.signs = read_signs(s.store); s.sign_at = std.num.max(s.signs.len(), 1) - 1; s.pad = .None; s.say("The paper is gone, the ink stays") } else { s.warn("There is no signature to be seen in that picture") }; let _ = to }
     }
@@ -658,7 +664,7 @@ pub fn Session.later(mut s: Session) -> Option<Job> {
 pub fn Session.busy(s: Session) -> bool { s.queue.len() > 0 || s.grep_left > 0 || s.read_left > 0 }
 
 /// Does everything at once, here: for tests, and for pictures of the window.
-pub fn Session.work_now(mut s: Session, mut desk: leaf.Desk) needs { leaf.Mac, std.sys.Fs } {
+pub fn Session.work_now(mut s: Session, mut desk: leaf.Desk) needs { leaf.Mac, std.sys.Fs, std.sys.Process } {
     for _ in 0..4000u64 {
         let j = s.wants()
         if j is .None { j = s.later() }
@@ -718,7 +724,7 @@ pub fn Session.write_state(s: Session) needs { std.sys.Fs } {
     s.write_places()
     if s.store.is_empty() { return }
     let q = s.set.clone()
-    let out = "theme ${THEMES[q.theme].id}\nglass ${q.glass}\nmotion ${q.moves}\ntint ${q.tint}\ncompact ${q.compact}\ntiles ${q.tiles}\nthumbs ${q.thumbs}\nview ${flow_word(q.flow)}\nfit ${fit_word(q.fit)}\nplaces ${q.places}\nkeep ${q.keeps}\nsort ${s.shelf.order}\nfolder ${s.shelf.dir}\nwelcomed true\nhighlight ${s.hue_glow}\nline ${s.hue_line}\n"
+    let out = "theme ${THEMES[q.theme].id}\nglass ${q.glass}\nmotion ${q.moves}\ntint ${q.tint}\ncompact ${q.compact}\ntiles ${q.tiles}\nthumbs ${q.thumbs}\nview ${flow_word(q.flow)}\nfit ${fit_word(q.fit)}\nplaces ${q.places}\nkeep ${q.keeps}\nupdates ${q.updates}\nsort ${s.shelf.order}\nfolder ${s.shelf.dir}\nwelcomed true\nhighlight ${s.hue_glow}\nline ${s.hue_line}\n"
     let _ = (try { std.sys.Fs.make_dir_all(s.store)?; std.sys.Fs.write_atomic("${s.store}/state", out)? }).ok()
 }
 
@@ -771,6 +777,7 @@ pub fn Session.set_one(mut s: Session, l: str) -> bool {
         "fit" => s.set.fit = fit_of(v)
         "places" => s.set.places = on
         "keep" => s.set.keeps = on
+        "updates" => s.set.updates = on
         _ => return false
     }
     s.rev += 1

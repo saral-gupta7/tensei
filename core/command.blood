@@ -310,6 +310,7 @@ pub fn Session.answer(mut s: Session, yes: bool) needs { std.sys.Fs } {
         .Close(id) => { if s.doc_no(id) is .Some(d) { s.docs[d].dirty = false }; s.drop_doc(id) }
         .Quit => s.leave(true)
         .Pages(_) => ()
+        .Newer(_) => { s.asks.push(.Open(NEWEST)); s.say("Your browser has it now. Drag the new Tensei into Applications") }
         .Restore(from, to) => {
             let b = (try std.sys.Fs.read(from)).ok()
             let ok = if b is .Some(w) { (try std.sys.Fs.write_atomic(to, w)).ok() is .Some(_) } else { false }
@@ -553,6 +554,8 @@ pub fn Session.run(mut s: Session, l: str) needs { std.sys.Fs } {
         "redo" => s.redo()
         "tool" => match rest { "pen" => s.pick_tool(.Pen), "arrow" => s.pick_tool(.Arrow), "frame" => s.pick_tool(.Frame), "text" => s.pick_tool(.Text), "redact" => s.pick_tool(.Hide), _ => s.begin_edit() }
         "sign" => s.pick_tool(.Sign)
+        "image" | "picture" => if none { s.asks.push(.Pick(.Image)) } else { s.add_pictures([rest], .None) }
+        "update" => s.check_update(true)
         "capture" => s.begin_snip()
         "select" => s.begin_select(false)
         "hints" => s.begin_hints()
@@ -600,7 +603,9 @@ pub fn Session.help(mut s: Session) { s.cover(.Help); s.help_at = 0 }
 // ---------------------------------------------------------------- settings
 
 pub struct Setting { pub head: str = "", pub name: str, pub note: str = "" }
-pub const SETTINGS: [Setting; 12] = [
+/// The one that asks for the newest version.
+pub const ASKS_VERSION: u64 = 13
+pub const SETTINGS: [Setting; 14] = [
     Setting { head: "Look", name: "Theme", note: "" }
     Setting { name: "Glass", note: "What is behind the window shines through" }
     Setting { name: "Pages in the theme’s colours", note: "gi" }
@@ -613,6 +618,8 @@ pub const SETTINGS: [Setting; 12] = [
     Setting { name: "Covers in a row" }
     Setting { name: "Pages in a row", note: "In T" }
     Setting { name: "The command tensei", note: "For the terminal" }
+    Setting { head: "Updates", name: "Look at every start", note: "Asks GitHub, nothing else" }
+    Setting { name: "Look now", note: "" }
 ]
 pub fn Session.setting(s: Session, i: u64) -> (Option<bool>, str) {
     match i {
@@ -627,7 +634,9 @@ pub fn Session.setting(s: Session, i: u64) -> (Option<bool>, str) {
         8 => (.Some(s.set.compact), "")
         9 => (.None, "${s.set.tiles}")
         10 => (.None, "${s.set.thumbs}")
-        _ => (.Some(s.linked), "")
+        11 => (.Some(s.linked), "")
+        12 => (.Some(s.set.updates), "")
+        _ => (.None, "This is ${s.version}")
     }
 }
 pub fn Session.change_setting(mut s: Session, i: u64, by: i64) needs { std.sys.Fs } {
@@ -643,7 +652,9 @@ pub fn Session.change_setting(mut s: Session, i: u64, by: i64) needs { std.sys.F
         8 => s.set.compact = !s.set.compact
         9 => s.set.tiles = std.num.clamp(s.set.tiles.to_i64() + by, 2, 9).to_u64()
         10 => s.set.thumbs = std.num.clamp(s.set.thumbs.to_i64() + by, 2, 10).to_u64()
-        _ => s.asks.push(.Link(!s.linked))
+        11 => s.asks.push(.Link(!s.linked))
+        12 => s.set.updates = !s.set.updates
+        _ => s.check_update(true)
     }
     s.row = i
     s.write_state()

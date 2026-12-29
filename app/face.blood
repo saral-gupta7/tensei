@@ -68,13 +68,14 @@ pub const GOES: [Tool; 6] = [
     Tool { icon: "home", key: "g h", name: "Home", does: ":home" }
 ]
 /// In the bar at the foot, for what one is doing.
-const READING: [Tool; 9] = [
+const READING: [Tool; 10] = [
     Tool { icon: "list", key: "t", name: "Contents", does: ":contents" }
     Tool { icon: "note", key: "g n", name: "Highlights and notes", does: ":marks" }
     Tool { icon: "details", key: "T", name: "All pages", does: ":pages" }
     Tool { icon: "words", key: "v", name: "Choose words", does: ":select", gap: true }
     Tool { icon: "pen", key: "e", name: "Draw and write", does: ":tool" }
     Tool { icon: "sign", key: "g s", name: "Sign", does: ":sign" }
+    Tool { icon: "image", key: "I", name: "Put a picture on the page", does: ":image" }
     Tool { icon: "snip", key: "x", name: "Capture a part", does: ":capture" }
     Tool { icon: "save", key: "g x", name: "Export", does: ":export", gap: true }
     Tool { icon: "spark", key: ":", name: "Everything there is to do", does: ":menu" }
@@ -89,12 +90,13 @@ const CHOOSING: [Tool; 8] = [
     Tool { icon: "find", key: "*", name: "Where else it is", does: "*" }
     Tool { icon: "check", key: "Esc", name: "Done", does: "<esc>", gap: true }
 ]
-const MARKING: [Tool; 8] = [
+const MARKING: [Tool; 9] = [
     Tool { icon: "pen", key: "p", name: "Pen", does: "p" }
     Tool { icon: "arrow", key: "A", name: "Arrow", does: "A" }
     Tool { icon: "frame", key: "s", name: "Frame", does: "s" }
     Tool { icon: "text", key: "i", name: "Text", does: "i" }
     Tool { icon: "sign", key: "S", name: "Signature", does: "S" }
+    Tool { icon: "image", key: "I", name: "Picture", does: "I" }
     Tool { icon: "hide", key: "X", name: "Cover for good", does: "X" }
     Tool { icon: "undo", key: "u", name: "Undo", does: "u", gap: true }
     Tool { icon: "check", key: "Esc", name: "Done", does: "<esc>" }
@@ -447,6 +449,18 @@ fn Face.sketch(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, m: leaf.M
     let a = g.seen_area(m.bounds().grow(m.size * 2.0 + 3.0))
     let r = box(p.x + (a.x - part[0] * pw) * zoom, p.y + (a.y - part[1] * ph) * zoom, a.w * zoom, a.h * zoom).meet(room)
     if r.w < 1.0 || r.h < 1.0 { return }
+    if m.sort is .Image && m.turn % 4 == g.turn % 4 {
+        // It stays the same while it is moved, so it is read once, and not for every step.
+        let b = g.seen_area(m.bounds())
+        let at = box(p.x + (b.x - part[0] * pw) * zoom, p.y + (b.y - part[1] * ph) * zoom, b.w * zoom, b.h * zoom)
+        let side: u64 = 256
+        while side < 2048 && side.to_f64() < std.f64.max(at.w, at.h) * f.scale { side *= 2 }
+        let slot = std.hash.xxh64("picture ${m.file}", 13)
+        let t = f.held_as(slot, side)
+        if t is .None { if leaf.decode(m.file, side) is .Some(img) { t = .Some(f.hold(mut sh, slot, side, img)) } }
+        if t is .Some(q) { f.pieces.push(Piece { at, kind: .Pic { id: f.tex[q].id, corner: 0.0, alpha: 1.0, w: 0.0, h: 0.0 }, layer: f.layer, clip: .Some(room) }) }
+        return
+    }
     let k = zoom * f.scale
     let x = ((r.x - p.x) * f.scale).floor()
     let y = ((r.y - p.y) * f.scale).floor()
@@ -497,6 +511,13 @@ fn Face.over_page(mut f: Face, mut sh: ui.Window, n: u64, d: u64, i: u64, p: ten
     if !mine { return }
     if f.s.base() is .Edit { if f.s.picked is .Some((q, k)) { if q == i && k < f.s.docs[d].sheets[i].marks.len() {
         let r = f.s.views[n].room_of(f.s.docs[d], i, f.s.docs[d].sheets[i].marks[k].bounds())
+        if !f.s.docs[d].sheets[i].marks[k].file.is_empty() {
+            // A picture is pulled by its corners.
+            let b = box(at.x + r.x, at.y + r.y, r.w, r.h)
+            f.fill(b.grow(1.0), Fill { alpha: 0.0, corner: 1.0, edge: .Some(th.accent), edge_w: 1.5 })
+            for (x, y) in [(b.x, b.y), (b.x + b.w, b.y), (b.x, b.y + b.h), (b.x + b.w, b.y + b.h)] { f.fill(box(x - 5.0, y - 5.0, 10.0, 10.0), Fill { tint: 0xffffff, corner: 5.0, edge: .Some(th.accent), edge_w: 1.5, lift: 0.1 }) }
+            return
+        }
         f.fill(box(at.x + r.x - 6.0, at.y + r.y - 6.0, r.w + 12.0, r.h + 12.0), Fill { tint: th.accent, alpha: 0.05, corner: 6.0, edge: .Some(th.accent), edge_w: 1.25, edge_alpha: 0.8 })
     } } }
     if f.s.mode is .Hints {
@@ -642,8 +663,15 @@ fn Face.foot(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     for t in all { wide_ += 34.0; if t.gap { wide_ += 14.0 } }
     // Colours to choose from stand beside the tools they are for.
     let hues: u64 = match f.s.base() { .Edit | .Studio => 8, .Select => 6, _ => 0 }
-    let more = if hues > 0 { hues.to_f64() * 20.0 + 14.0 } else { 0.0 }
+    let step = if f.w < 510.0 { 17.0 } else { 20.0f64 }
+    let more = if hues > 0 { hues.to_f64() * step + 14.0 } else { 0.0 }
     let x = ((f.w - wide_ - more) * 0.5).round()
+    // In a narrow window the tools make way for what is beside them, and where there is no room for both that goes.
+    let tight = false
+    if !studio && !(f.s.base() is .Grid) {
+        let last = f.w - 126.0 - wide_ - more
+        if last >= 84.0 { x = std.f64.min(x, last) } else { tight = true }
+    }
     let from = x
     for i in 0..all.len() {
         let t = all[i].clone()
@@ -657,15 +685,15 @@ fn Face.foot(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
         let now = f.hue_now()
         for h in 0..hues {
             let c = tensei.HUES[h]
-            let b = box(x, mid - 10.0, 20.0, 20.0)
+            let b = box(x + step * 0.5 - 10.0, mid - 10.0, 20.0, 20.0)
             let is = h == now
-            if is { f.fill(box(x + 1.0, mid - 9.0, 18.0, 18.0), Fill { alpha: 0.0, corner: 9.0, edge: .Some(th.strong), edge_w: 1.5 }) }
+            if is { f.fill(box(b.x + 1.0, mid - 9.0, 18.0, 18.0), Fill { alpha: 0.0, corner: 9.0, edge: .Some(th.strong), edge_w: 1.5 }) }
             let over = f.hover(b)
             let r = if is { 5.0 } else if over { 7.0 } else { 6.0 }
-            f.fill(box(x + 10.0 - r, mid - r, r * 2.0, r * 2.0), Fill { tint: c, corner: r, edge: .Some(tensei.mix(c, th.text, 0.3)) })
+            f.fill(box(b.x + 10.0 - r, mid - r, r * 2.0, r * 2.0), Fill { tint: c, corner: r, edge: .Some(tensei.mix(c, th.text, 0.3)) })
             f.zone(b, .Hue(h))
-            if over { f.tip(sh, x + 10.0, y - 34.0, tensei.HUE_NAMES[h], if f.s.base() is .Select { "Tab" } else { "${h + 1}" }) }
-            x += 20.0
+            if over { f.tip(sh, b.x + 10.0, y - 34.0, tensei.HUE_NAMES[h], if f.s.base() is .Select { "Tab" } else { "${h + 1}" }) }
+            x += step
         }
     }
     if studio {
@@ -679,11 +707,13 @@ fn Face.foot(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     let p = if f.s.base() is .Grid { f.s.grid } else { f.s.page() }
     // How far one is, along the edge of the bar.
     if n > 1 { f.slide_fill("far", box(0.0, y - 1.0, std.f64.max(f.w * (p + 1).to_f64() / n.to_f64(), 4.0), 2.0), Fill { tint: th.accent, corner: 1.0 }) }
+    if tight && from < 84.0 { return }
     let lx = 16.0
     if f.s.base() is .Grid && f.s.chosen.len() > 0 { lx = f.pill(sh, lx, mid, "${f.s.chosen.len()} chosen", true) + 12.0 }
     lx += f.words(sh, lx, mid, 90.0, "${p + 1}", 13.0, BOLD, th.strong)
     lx += f.words(sh, lx + 5.0, mid, 90.0, "of $n", 12.0, SANS, tensei.mix(on, th.text, 0.6)) + 5.0
     if f.s.chapter_at(d, p) is .Some(c) { if from - lx > 60.0 { let _ = f.words(sh, lx + 14.0, mid, from - lx - 34.0, f.s.docs[d].facts.chapters[c].name.clone(), 12.0, SANS, tensei.mix(on, th.text, 0.78)) } }
+    if tight { return }
     let rx = f.w - 16.0
     if f.s.taping is .Some(c) { let t = "Recording ${std.text.from_scalar(c)}"; let w = wide(sh, t, 11.5, MEDIUM) + 18.0; let _ = f.pill(sh, rx - w, mid, t, true); rx -= w + 12.0 }
     if f.s.base() is .Grid { return }

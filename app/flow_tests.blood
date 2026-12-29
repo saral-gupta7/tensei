@@ -58,7 +58,7 @@ priv fn heavy() -> str {
 // ---------------------------------------------------------------- somebody at the keys
 
 /// Opens a file the way the window does, 1200 by 900.
-priv fn at(path: str, store: str) -> Run needs { std.sys.Fs, leaf.Mac } {
+priv fn at(path: str, store: str) -> Run needs { std.sys.Fs, leaf.Mac, std.sys.Process } {
     let r = Run { s: tensei.new_session(), desk: leaf.Desk {} }
     r.s.store = store.clone()
     r.s.room = tensei.box(0.0, 40.0, 1200.0, 814.0)
@@ -66,12 +66,12 @@ priv fn at(path: str, store: str) -> Run needs { std.sys.Fs, leaf.Mac } {
     r.rest()
     r
 }
-priv fn Run.rest(mut r: Run) needs { std.sys.Fs, leaf.Mac } {
+priv fn Run.rest(mut r: Run) needs { std.sys.Fs, leaf.Mac, std.sys.Process } {
     r.s.fit()
     for v in mut r.s.views { let _ = v.tick(1.0, false) }
     r.s.work_now(mut r.desk)
 }
-priv fn Run.keys(mut r: Run, t: str) needs { std.sys.Fs, leaf.Mac } { for k in tensei.keys_of(t) { r.s.press(k); r.s.measure(); r.rest() } }
+priv fn Run.keys(mut r: Run, t: str) needs { std.sys.Fs, leaf.Mac, std.sys.Process } { for k in tensei.keys_of(t) { r.s.press(k); r.s.measure(); r.rest() } }
 /// The words on a page of a file, read afresh.
 priv fn words(path: str, page: u64) -> str needs { leaf.Mac } { let d = leaf.Desk {}; let t = d.text(leaf.File { path: path.clone() }, page); let out = t.said(0, t.units.len()); d.close(); out }
 priv fn olds(path: str, page: u64) -> Vec<leaf.Old> needs { leaf.Mac } { let d = leaf.Desk {}; let t = d.text(leaf.File { path: path.clone() }, page); let out = t.olds.clone(); d.close(); out }
@@ -169,6 +169,46 @@ test "pages are cut, put back, turned and merged" {
             d.close()
             r.keys("<esc>:merge $dir/other.pdf<enter>:w<enter>")
             assert pages(path) == 12
+        }?
+    }
+}
+
+/// Where the chapters and the links of a file lead, read afresh.
+priv fn ways_of(path: str) -> str needs { leaf.Mac } {
+    let d = leaf.Desk {}
+    let f = leaf.File { path: path.clone() }
+    let a = d.facts(f)
+    let out = ""
+    for c in a.chapters { out = "$out${c.name}:${c.page} " }
+    for i in 0..a.pages.len() { for l in d.text(f, i).links { out = "$out$i>${l.page} " } }
+    d.close()
+    out.trim()
+}
+
+test "chapters and links lead where they led, whatever becomes of the pages" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            plain("$dir/red.png", 400, 200, false, "png")
+            for actions in [false, true] {
+                // Said outright, and by a name as LaTeX does it.
+                let t = fruit()
+                if actions { t = t.replace("/Dest [16 0 R /Fit]", "/A << /S /GoTo /D [16 0 R /XYZ 0 500 0] >>").replace("/Dest [14 0 R /Fit]", "/A << /S /GoTo /D [14 0 R /XYZ 0 500 0] >>") }
+                std.sys.Fs.write_atomic(path, t)?
+                assert ways_of(path) == "Sweet:0 Sour:2 0>3"
+                // A picture on the page the link is on, and on the one it leads to.
+                let r = at(path, "$dir/store")
+                for p in [0u64, 3] { r.s.receive(["$dir/red.png"], .Some((p, leaf.p2(300.0, 300.0)))); r.rest() }
+                r.keys("<esc><esc>:w<enter>")
+                assert ways_of(path) == "Sweet:0 Sour:2 0>3"
+                // The second page goes: all behind it are one less.
+                r.keys("2GTd<esc>:w<enter>")
+                assert r.s.docs[0].sheets.len() == 5
+                assert ways_of(path) == "Sweet:0 Sour:1 0>2"
+                // And with the page it led to, the chapter.
+                r.keys("2GTd<esc>:w<enter>")
+                assert ways_of(path) == "Sweet:0 0>1"
+            }
         }?
     }
 }
@@ -359,5 +399,146 @@ test "home shows folders, and what is typed finds them and PDFs" {
             r.keys("gh"); assert r.s.mode is .Home
             r.keys("<esc>"); assert r.s.mode is .Read
         }?
+    }
+}
+
+/// A picture of one colour, with something clear in it or not.
+priv fn plain(path: str, w: u64, h: u64, clear: bool, kind: str) needs { std.sys.Fs, leaf.Mac } {
+    let px: Vec<u8> = []
+    for i in 0..w * h { px.push(200); px.push(30); px.push(40); px.push(if clear && i % w < w / 2 { 0 } else { 255 }) }
+    let _ = try std.sys.Fs.write_atomic(path, leaf.encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px }, kind, 0.9))
+}
+/// How many dots of a page are of that colour.
+priv fn reds(path: str, page: u64) -> u64 needs { leaf.Mac } {
+    let d = leaf.Desk {}
+    let f = leaf.File { path: path.clone() }
+    let n: u64 = 0
+    if d.draw(f, leaf.Sheet { page }, d.facts(f).pages[page], leaf.Look { w: 612, h: 792, k: 1.0 }) is .Some(i) { for k in 0..i.pixels.len() / 4 { if i.pixels[k * 4] > 150 && i.pixels[k * 4 + 1] < 90 && i.pixels[k * 4 + 2] < 100 { n += 1 } } }
+    d.close()
+    n
+}
+
+test "a picture is put on a page, moved, sized, and saved with it" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            plain("$dir/red.png", 400, 200, false, "png")
+            let r = at(path, "$dir/store")
+            // The key and the button ask the Mac for a file.
+            r.keys("I")
+            assert r.s.asks.len() == 1
+            assert r.s.asks[0] is .Pick(.Image)
+            r.s.asks = []
+            r.keys("eI"); assert r.s.asks.len() == 1
+            r.keys("<esc>")
+            // On the second page, where it was let go.
+            r.s.receive(["$dir/red.png"], .Some((1, leaf.p2(300.0, 300.0))))
+            r.rest()
+            assert r.s.docs[0].sheets[1].marks.len() == 1
+            assert r.s.docs[0].sheets[1].marks[0].sort is .Image
+            assert r.s.mode is .Edit
+            let a = r.s.docs[0].sheets[1].marks[0].areas[0]
+            assert (a.mid().x - 300.0).abs() < 0.01 && (a.mid().y - 300.0).abs() < 0.01
+            assert (a.w / a.h - 2.0).abs() < 0.01
+            // The file it came from may go.
+            std.sys.Fs.remove("$dir/red.png")?
+            r.keys("L"); assert (r.s.docs[0].sheets[1].marks[0].areas[0].x - a.x - 24.0).abs() < 0.01
+            r.keys("+"); assert r.s.docs[0].sheets[1].marks[0].areas[0].w > a.w * 1.05
+            r.keys("uu"); assert (r.s.docs[0].sheets[1].marks[0].areas[0].w - a.w).abs() < 0.01
+            // By a corner: the one across from it stays, and so does its shape.
+            r.keys("<tab>")
+            let far = 6.0
+            r.s.poke(.Down, 1, leaf.p2(a.x + a.w, a.y + a.h), 1, false, far)
+            r.s.poke(.Move, 1, leaf.p2(a.x + a.w * 0.5, a.y + a.h * 0.5), 1, false, far)
+            r.s.poke(.Up, 1, leaf.p2(a.x + a.w * 0.5, a.y + a.h * 0.5), 1, false, far)
+            let b = r.s.docs[0].sheets[1].marks[0].areas[0]
+            assert (b.w - a.w * 0.5).abs() < 0.01 && (b.h - a.h * 0.5).abs() < 0.01
+            assert (b.x - a.x).abs() < 0.01 && (b.y - a.y).abs() < 0.01
+            // By its middle it only moves.
+            r.s.poke(.Down, 1, b.mid(), 1, false, far)
+            r.s.poke(.Move, 1, leaf.p2(b.mid().x + 40.0, b.mid().y), 1, false, far)
+            r.s.poke(.Up, 1, leaf.p2(b.mid().x + 40.0, b.mid().y), 1, false, far)
+            let c = r.s.docs[0].sheets[1].marks[0].areas[0]
+            assert (c.x - b.x - 40.0).abs() < 0.01 && (c.w - b.w).abs() < 0.01
+            r.keys("<esc><esc>:w<enter>")
+            assert (reds(path, 1).to_f64() - b.w * b.h).abs() < b.w * b.h * 0.05
+            assert reds(path, 0) == 0
+            assert words(path, 1).contains("banana")
+        }?
+    }
+}
+
+test "a picture under a cover is gone too, and pictures want a page" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            plain("$dir/red.jpg", 300, 300, false, "jpg")
+            plain("$dir/half.png", 300, 300, true, "png")
+            std.sys.Fs.write_atomic("$dir/broken.png", "no picture")?
+            let r = Run { s: tensei.new_session(), desk: leaf.Desk {} }
+            r.s.store = "$dir/store"
+            r.s.room = tensei.box(0.0, 40.0, 1200.0, 814.0)
+            r.s.receive(["$dir/red.jpg"], .None)
+            r.rest()
+            assert r.s.bad
+            r.s.receive([path.clone()], .None)
+            r.rest()
+            assert r.s.docs.len() == 1
+            r.s.receive(["$dir/broken.png"], .None); r.rest()
+            assert r.s.bad && r.s.docs[0].sheets[0].marks.len() == 0
+            // One half can be seen through.
+            r.s.receive(["$dir/half.png"], .Some((0, leaf.p2(300.0, 300.0)))); r.rest()
+            let a = r.s.docs[0].sheets[0].marks[0].areas[0]
+            r.keys("<esc><esc>:w<enter>")
+            assert (reds(path, 0).to_f64() - a.w * a.h * 0.5).abs() < a.w * a.h * 0.05
+            r.keys("u")
+            r.s.receive(["$dir/red.jpg"], .Some((0, leaf.p2(300.0, 300.0)))); r.rest()
+            let n = r.s.docs[0].sheets[0].marks.len()
+            let b = r.s.docs[0].sheets[0].marks[n - 1].areas[0]
+            r.s.docs[0].sheets[0].marks.push(leaf.Mark { sort: .Hide, areas: [b.grow(4.0)] })
+            r.keys("<esc><esc>:w<enter>")
+            assert reds(path, 0) == 0
+            // Nor is it anywhere in the file: the page is one picture now, and that is black there.
+            r.s.docs[0].sheets[0].marks = [leaf.Mark { sort: .Image, file: r.s.docs[0].sheets[0].marks[n - 1].file.clone(), areas: [b] }]
+            r.s.docs[0].dirty = true
+            r.keys(":w<enter>")
+            assert reds(path, 0) > 1000
+        }?
+    }
+}
+
+test "a newer Tensei is told of, and nothing else" {
+    provide { leaf.Mac, std.sys.Host } {
+        assert tensei.version_in("https://github.com/saral-gupta7/tensei/releases/tag/v0.1.12\n") == "0.1.12"
+        for t in ["", "https://github.com/login", "https://github.com/x/y/releases/tag/v1.0;rm", "https://github.com/x/y/releases/tag/v"] { assert tensei.version_in(t).is_empty() }
+        assert tensei.is_newer("0.1.10", "0.1.9")
+        assert tensei.is_newer("0.2", "0.1.9")
+        assert tensei.is_newer("1.0.0", "0.9.9")
+        assert !tensei.is_newer("0.1.1", "0.1.1")
+        assert !tensei.is_newer("0.1", "0.1.0")
+        assert !tensei.is_newer("0.1.0", "0.1.1")
+        let s = tensei.new_session()
+        assert !s.set.updates
+        s.version = "0.1.1"
+        s.arrive(.Newest { version: "0.1.1", asked: true })
+        assert !(s.mode is .Sure) && !s.bad && s.note.contains("newest")
+        s.arrive(.Newest { version: "", asked: true })
+        assert s.bad
+        // By itself it says nothing of a Mac that is offline, and never opens a card.
+        s.note = ""
+        s.arrive(.Newest { version: "", asked: false })
+        assert s.note.is_empty()
+        s.arrive(.Newest { version: "0.1.2", asked: false })
+        assert !(s.mode is .Sure) && s.note.contains("0.1.2")
+        s.arrive(.Newest { version: "0.1.2", asked: true })
+        assert s.mode is .Sure
+        for k in tensei.keys_of("<esc>") { s.press(k) }
+        assert s.asks.len() == 0
+        s.arrive(.Newest { version: "0.1.2", asked: true })
+        for k in tensei.keys_of("<enter>") { s.press(k) }
+        assert s.asks.len() == 1
+        assert s.asks[0] is .Open(_)
     }
 }

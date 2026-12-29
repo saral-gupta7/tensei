@@ -1,0 +1,80 @@
+/// Pictures that are put on a page: picked, or dropped where they are to go. A copy of each is kept, so that it can be
+/// moved, undone and saved even when the file it came from is gone.
+namespace tensei
+
+const PICTURE_ENDS: [str; 11] = [".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".gif", ".tiff", ".tif", ".bmp", ".avif"]
+pub fn is_picture(name: str) -> bool { let n = name.lower(); for k in PICTURE_ENDS { if n.len() > k.len() && n.ends_with(k) { return true } }; false }
+/// The same without their points, for the Mac's own window.
+pub fn picture_kinds() -> Vec<str> { let out: Vec<str> = []; for k in PICTURE_ENDS { out.push(k[1..].clone()) }; out }
+
+/// Files that came from outside: pictures go on the page, at `spot` of page `page` when they were dropped there, and the
+/// rest is opened.
+pub fn Session.receive(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.P2)>) needs { std.sys.Fs } {
+    let pics: Vec<str> = []
+    let rest: Vec<str> = []
+    for p in paths { if is_picture(name_of(p)) { pics.push(p.clone()) } else { rest.push(p.clone()) } }
+    if pics.len() > 0 { s.add_pictures(pics, spot) }
+    if rest.len() > 0 { s.open(rest) }
+}
+
+pub fn Session.add_pictures(mut s: Session, paths: Vec<str>, spot: Option<(u64, leaf.P2)>) {
+    if s.over() { s.uncover() }
+    if s.mode is .Grid { s.end_grid(true) }
+    let there: Option<(u64, u64)> = if s.reading() && !s.present { s.here() } else { .None }
+    let .Some((v, d)) = there else { s.warn(if s.docs.len() == 0 { "Open a PDF first, then put the picture on a page" } else { "Go back to the page first, then put the picture on it" }); return }
+    let p = s.views[v].near(s.views[v].w * 0.5, s.views[v].h * 0.45)
+    let at = s.views[v].real(s.docs[d], p, s.views[v].w * 0.5, s.views[v].h * 0.45)
+    if spot is .Some((q, a)) { if q < s.docs[d].len() { p = q; at = a } }
+    let dir = "${if s.store.is_empty() { "/tmp/tensei" } else { s.store.clone() }}/pictures"
+    s.doing = "Getting the picture ready…"
+    for i in 0..paths.len() { s.queue.push(.Picture { doc: s.docs[d].id, page: p, at, nth: i, path: s.full(paths[i]), dir: dir.clone() }) }
+    s.rev += 1
+}
+
+/// It is ready: on the page it goes, no larger than half of it, with its middle where it was dropped.
+fn Session.put_picture(mut s: Session, doc: u64, page: u64, at: leaf.P2, nth: u64, to: str, w: f64, h: f64) {
+    if s.doc_no(doc) is .None { return }
+    if s.over() { s.uncover() }
+    if s.di() is .Some(o) { if s.docs[o].id != doc { s.show(doc) } }
+    let .Some((_, d)) = s.here() else { return }
+    let p = std.num.min(page, s.docs[d].len() - 1)
+    let g = s.docs[d].geo(p)
+    let (pw, ph) = g.size()
+    // As large as on a screen at most, or a small one would be stretched.
+    let k = std.f64.min(std.f64.min(pw * 0.5 / w, ph * 0.4 / h), 0.75)
+    let q = g.seen(at)
+    let off = nth.to_f64() * 18.0
+    let x = clampf(q.x - w * k * 0.5 + off, 0.0, pw - w * k)
+    let y = clampf(q.y - h * k * 0.5 + off, 0.0, ph - h * k)
+    s.sel = .None
+    s.tool = .None
+    s.add_mark(p, leaf.Mark { sort: .Image, turn: g.turn, file: to.clone(), areas: [g.real_area(leaf.area(x, y, w * k, h * k))] })
+    s.say("Move it with h j k l or the pointer. + and -, or a corner, for its size")
+}
+
+/// The corner of the picked picture that is under the pointer: the one across from it, which stays where it is.
+fn Session.corner_at(s: Session, p: u64, at: leaf.P2, far: f64) -> Option<leaf.P2> {
+    let .Some((d, q, i)) = s.picked_there() else { return .None }
+    if q != p { return .None }
+    let m = s.docs[d].sheets[p].marks[i].clone()
+    if m.file.is_empty() || m.areas.len() == 0 { return .None }
+    let a = m.areas[0]
+    // On a small one the middle still moves it.
+    let near = std.f64.min(far * 2.0, std.f64.min(a.w, a.h) * 0.4)
+    for (x, y, x2, y2) in [(a.x, a.y, a.x + a.w, a.y + a.h), (a.x + a.w, a.y, a.x, a.y + a.h), (a.x, a.y + a.h, a.x + a.w, a.y), (a.x + a.w, a.y + a.h, a.x, a.y)] { if at.gap(leaf.p2(x, y)) <= near { return .Some(leaf.p2(x2, y2)) } }
+    .None
+}
+
+/// As large as reaches from `from` to the pointer, in the shape it has.
+fn stretched(a: leaf.Area, from: leaf.P2, to: leaf.P2) -> leaf.Area {
+    let k = std.f64.max(std.f64.max((to.x - from.x).abs() / a.w, (to.y - from.y).abs() / a.h), 10.0 / std.f64.max(a.w, a.h))
+    let (w, h) = (a.w * k, a.h * k)
+    leaf.area(if to.x < from.x { from.x - w } else { from.x }, if to.y < from.y { from.y - h } else { from.y }, w, h)
+}
+
+/// Copies nobody has needed for a month go.
+pub fn sweep_pictures(store: str, now: u64) needs { std.sys.Fs } {
+    if store.is_empty() { return }
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list("$store/pictures") ?? []
+    for f in all { let p = "$store/pictures/${f.name}"; let (_, when) = stamp_of(p); if when > 0 && when + 30 * 86_400_000_000_000 < now { let _ = (try std.sys.Fs.remove(p)).ok() } }
+}

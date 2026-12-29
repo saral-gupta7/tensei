@@ -22,5 +22,7 @@ says "pages" 'run "$work/a.pdf" --keys T'
 before="$(shasum <"$work/a.pdf")"
 says "reading leaves the file alone" 'run "$work/a.pdf" --keys "jjG<c-o>vwy" && [ "$before" = "$(shasum <"$work/a.pdf")" ]'
 says "a mark is saved" 'run "$work/a.pdf" --keys "eA<enter><esc><esc><esc>:w<enter>" && [ "$before" != "$(shasum <"$work/a.pdf")" ]'
+before="$(shasum <"$work/a.pdf")"
+says "a picture is put on a page" 'run "$work/a.pdf" --keys ":image $PWD/web/icon-180.png<enter><esc><esc>:w<enter>" && [ "$before" != "$(shasum <"$work/a.pdf")" ]'
 says "a copy that is small" 'run "$work/a.pdf" --keys ":w $work/b.pdf<enter>:w <1m<enter>" && [ -s "$work/b.pdf" ] && [ "$(stat -f %z "$work/a.pdf")" -le 1000000 ]'
 exit $bad

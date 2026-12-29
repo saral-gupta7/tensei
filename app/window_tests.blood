@@ -4,7 +4,7 @@ namespace tenseiapp
 priv struct Seen { a: App, sc: ui.Scene<Msg>, desk: leaf.Desk }
 
 /// What a pointer meets is what was drawn last.
-priv fn Seen.settle(mut q: Seen, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+priv fn Seen.settle(mut q: Seen, mut sh: ui.Window) needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } {
     q.a.f.fit()
     for v in mut q.a.f.s.views { let _ = v.tick(1.0, false) }
     q.a.f.s.work_now(mut q.desk)
@@ -13,22 +13,22 @@ priv fn Seen.settle(mut q: Seen, mut sh: ui.Window) needs { ui.WindowHost, leaf.
     let fake = ui.FakeShell {}
     let _ = q.sc.step(q.a, mut fake, ui.OutlineText { advance: 8.5 })
 }
-priv fn Seen.hear(mut q: Seen, mut sh: ui.Window, i: ui.Input) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+priv fn Seen.hear(mut q: Seen, mut sh: ui.Window, i: ui.Input) needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } {
     q.sc.input(mut q.a, i)
     for m in std.mem.take(mut q.a.inbox) { q.a.take(m.clone()) }
     q.a.f.s.measure()
     q.settle(mut sh)
 }
-priv fn Seen.type_in(mut q: Seen, mut sh: ui.Window, t: str) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } { q.hear(mut sh, ui.Input.Commit { text: t.clone() }) }
-priv fn Seen.with_cmd(mut q: Seen, mut sh: ui.Window, ch: u32) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } { q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Char { ch }, mods: ui.Mods { cmd: true } }) }
+priv fn Seen.type_in(mut q: Seen, mut sh: ui.Window, t: str) needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } { q.hear(mut sh, ui.Input.Commit { text: t.clone() }) }
+priv fn Seen.with_cmd(mut q: Seen, mut sh: ui.Window, ch: u32) needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } { q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Char { ch }, mods: ui.Mods { cmd: true } }) }
 /// Down at one place, over to another, and up.
-priv fn Seen.pull(mut q: Seen, mut sh: ui.Window, x: f64, y: f64, x2: f64, y2: f64) needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+priv fn Seen.pull(mut q: Seen, mut sh: ui.Window, x: f64, y: f64, x2: f64, y2: f64) needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } {
     q.hear(mut sh, ui.Input.Move { x: x.to_f32(), y: y.to_f32() })
     q.hear(mut sh, ui.Input.Down { x: x.to_f32(), y: y.to_f32() })
     for i in 1..=8u64 { let t = i.to_f64() / 8.0; q.hear(mut sh, ui.Input.Move { x: (x + (x2 - x) * t).to_f32(), y: (y + (y2 - y) * t).to_f32() }) }
     q.hear(mut sh, ui.Input.Up { x: x2.to_f32(), y: y2.to_f32() })
 }
-priv fn Seen.press(mut q: Seen, mut sh: ui.Window, what: Hit) -> bool needs { ui.WindowHost, leaf.Mac, std.sys.Fs } {
+priv fn Seen.press(mut q: Seen, mut sh: ui.Window, what: Hit) -> bool needs { ui.WindowHost, leaf.Mac, std.sys.Fs, std.sys.Process } {
     let at: Option<tensei.Box4> = .None
     for z in q.a.f.zones { if z.hit == what { at = .Some(z.at) } }
     let .Some(r) = at else { return false }
@@ -99,6 +99,83 @@ test "the pointer, the wheel and ⌘ do their work" {
             q.with_cmd(mut sh, 't')
             assert q.a.f.s.mode is .Read
             sh.close()
+        }?
+    }
+}
+
+test "a picture comes by the button, by hand, and from another app" {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.ProcSys, std.sys.FsSys, std.sys.Host, leaf.Mac } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            let path = "$dir/fruit.pdf"
+            std.sys.Fs.write_atomic(path, fruit())?
+            plain("$dir/red pic.png", 400, 200, false, "png")
+            let sh = ui.Window.open(1200.0, 900.0, "Tensei", .Dark, .Headless { scale: ui.BackingScale.Retina2x })
+            dress(mut sh)
+            let q = Seen { a: App { f: Face { s: tensei.new_session(), w: 1200.0, h: 900.0, still: true } }, sc: ui.Scene.open<Msg>(256, 1200.0, 900.0), desk: leaf.Desk {} }
+            q.a.f.scale = 2.0
+            q.a.f.s.store = "$dir/store"
+            q.a.f.fit()
+            q.a.f.s.open([path.clone()])
+            q.settle(mut sh)
+            ui.dispatch(mut q.sc, mut q.a, Msg.Start)
+            q.settle(mut sh)
+            // The button is there while reading and while marking, and asks for a file in both.
+            for bar in [READING.to_vec(), MARKING.to_vec()] {
+                let n: Option<u64> = .None
+                for z in q.a.f.zones { if z.hit is .Tool(i) { if i < bar.len() && bar[i].icon == "image" { n = .Some(i) } } }
+                let .Some(i) = n else { assert false; return }
+                q.a.f.s.asks = []
+                assert q.press(mut sh, .Tool(i))
+                assert q.a.f.s.asks.len() == 1
+                assert q.a.f.s.asks[0] is .Pick(.Image)
+                q.a.f.s.asks = []
+                q.type_in(mut sh, "e")
+            }
+            q.hear(mut sh, ui.Input.Key { key: ui.KeyIn.Escape })
+            // Let go of over a word: its middle is there. A drop is counted from the foot of the window.
+            let w = q.letter(0, 74)
+            q.a.dropped(["$dir/red pic.png"], .Some((w.x, 900.0 - w.y)))
+            q.settle(mut sh)
+            assert q.a.f.s.docs[0].sheets[0].marks.len() == 1
+            let m = q.a.f.s.docs[0].sheets[0].marks[0].areas[0]
+            let t = q.a.f.s.docs[0].leaves[q.a.f.s.docs[0].leaf_at(0) ?? 0].text.boxes[74]
+            assert (m.mid().x - t.x).abs() < 1.5 && (m.mid().y - t.y - t.h).abs() < 1.5
+            // Its corner, with the pointer.
+            let v = q.a.f.s.pane_box(q.a.f.s.views[0].pane)
+            let b = q.a.f.s.views[0].room_of(q.a.f.s.docs[0], 0, m)
+            q.pull(mut sh, b.x + v.x + b.w, b.y + v.y + b.h, b.x + v.x + b.w * 0.6, b.y + v.y + b.h * 0.6)
+            let n = q.a.f.s.docs[0].sheets[0].marks[0].areas[0]
+            assert (n.w - m.w * 0.6).abs() < 2.0 && (n.w / n.h - 2.0).abs() < 0.01
+            assert (n.x - m.x).abs() < 0.01 && (n.y + n.h - m.y - m.h).abs() < 0.01
+            sh.close()
+        }?
+    }
+}
+
+test "what other apps hand over is read, be it a file or only a picture" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            plain("$dir/red pic.png", 40, 20, false, "png")
+            let pool = leaf.Mac.hold()
+            // One of its own, never the one that ⌘C fills.
+            let board = leaf.Mac.ask(leaf.Mac.kind(c"NSPasteboard"), leaf.Mac.name(c"pasteboardWithUniqueName"))
+            assert leaf.Mac.ask(files_on(board), leaf.Mac.name(c"count")) == 0
+            let url = leaf.Mac.one(leaf.Mac.kind(c"NSURL"), leaf.Mac.name(c"fileURLWithPath:"), leaf.theirs("$dir/red pic.png"))
+            let _ = leaf.Mac.ask(board, leaf.Mac.name(c"clearContents"))
+            let _ = leaf.Mac.one(board, leaf.Mac.name(c"writeObjects:"), leaf.Mac.one(leaf.Mac.kind(c"NSArray"), leaf.Mac.name(c"arrayWithObject:"), url))
+            let a = files_on(board)
+            assert leaf.Mac.ask(a, leaf.Mac.name(c"count")) == 1
+            assert leaf.ours(leaf.Mac.ask(leaf.Mac.one(a, leaf.Mac.name(c"objectAtIndex:"), 0), leaf.Mac.name(c"path"))).ends_with("/red pic.png")
+            let _ = leaf.Mac.ask(board, leaf.Mac.name(c"clearContents"))
+            let _ = leaf.Mac.two(board, leaf.Mac.name(c"setData:forType:"), leaf.Mac.one(leaf.Mac.kind(c"NSData"), leaf.Mac.name(c"dataWithContentsOfURL:"), url), leaf.theirs("public.png"))
+            let b = files_on(board)
+            assert leaf.Mac.ask(b, leaf.Mac.name(c"count")) == 1
+            let p = leaf.ours(leaf.Mac.ask(leaf.Mac.one(b, leaf.Mac.name(c"objectAtIndex:"), 0), leaf.Mac.name(c"path")))
+            assert p.ends_with(".png")
+            assert std.sys.Fs.exists(p)?
+            std.sys.Fs.remove(p)?
+            let _ = leaf.Mac.ask(board, leaf.Mac.name(c"releaseGlobally"))
+            leaf.Mac.free(pool)
         }?
     }
 }

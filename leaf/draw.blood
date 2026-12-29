@@ -163,7 +163,7 @@ fn paint(ctx: u64, m: Mark, dark: bool) needs { Mac } {
             Mac.thick(ctx, m.size)
             for l in m.lines { run(ctx, l); Mac.stroke(ctx) }
         }
-        .Sign => if m.file.is_empty() {
+        .Sign | .Image => if m.file.is_empty() {
             Mac.pen(ctx, r, g, b, 1.0)
             Mac.thick(ctx, m.size)
             for l in m.lines { run(ctx, l); Mac.stroke(ctx) }

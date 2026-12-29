@@ -176,6 +176,7 @@ fn Session.read_key(mut s: Session, k: Key) needs { std.sys.Fs } {
         'x' => s.begin_snip()
         'X' => s.pick_tool(.Hide)
         'S' => s.pick_tool(.Sign)
+        'I' => s.asks.push(.Pick(.Image))
         'P' => s.begin_present()
         'o' => s.menu(.Files)
         'O' => s.asks.push(.Pick(.Read))
@@ -348,6 +349,7 @@ fn Session.edit_key(mut s: Session, k: Key) needs { std.sys.Fs } {
         's' => s.pick_tool(.Frame)
         'i' => if on { s.write_on() } else { s.pick_tool(.Text) }
         'S' => s.pick_tool(.Sign)
+        'I' => s.asks.push(.Pick(.Image))
         'X' => s.pick_tool(.Hide)
         'v' => { s.mode = .Read; s.begin_select(false) }
         'x' => if on { s.rub_mark() } else { s.begin_snip() }
