@@ -1,0 +1,28 @@
+# Tensei
+
+> A free PDF reader for the Mac, worked with Vim's keys. It reads, marks, signs, covers, shuffles and shrinks PDFs. Open source, MIT licence, written in Blood.
+
+- Needs: a Mac with Apple silicon, macOS 15 or later
+- Size: 3 MB to download
+- Price: free, no account, nothing leaves the Mac
+- Download: https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg
+- Source and every key: https://github.com/saral-gupta7/tensei
+
+## What it does
+
+- Read: scroll with j and k, search with /, contents with t, all pages with T, follow links by letter with f
+- Mark: highlight, underline, strike out, comment, pen, thin arrows, frames and text; other readers can open and change these marks
+- Sign: a signature drawn once or taken from a photo; it is a picture, not a certificate
+- Hide: covered words are removed from the file when it is saved
+- Shuffle: cut, copy, paste, turn, move and merge pages
+- Shrink: `:w <1M` saves a file no larger than that; if it cannot, the file stays as it was
+- Capture: a part of a page as a picture, with a ground, corners, a shadow, arrows and blur
+- Scans: reads their words so that they can be found and copied
+- Look: 30 themes out of anime and fiction, and a window of glass
+
+## What it does not do
+
+- Rewrite text that is already in a PDF
+- Sign with a certificate
+- Run on Windows, Linux or Macs with Intel chips
+- The app is not signed with an Apple certificate, so the first start needs "Open Anyway" in System Settings, Privacy & Security

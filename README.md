@@ -7,6 +7,11 @@
   Written in <a href="https://github.com/anomalyco/blood">Blood</a>, beside Atelier and Kuro.
 </p>
 
+<p align="center">
+  <a href="https://tensei.srlgpta.xyz"><b>Website</b></a> ·
+  <a href="https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg"><b>Download for Mac</b></a> (3 MB, Apple silicon, macOS 15)
+</p>
+
 ![Reading, with the contents beside the page](design/screens/read.jpg)
 
 ## What it does
@@ -80,4 +85,4 @@ scripts/smoke.sh some.pdf           # tries the finished app, without a window
 
 The app is not signed with an Apple certificate. On another Mac, allow it in System Settings, Privacy & Security.
 
-The letters are Geist and Newsreader, under the SIL Open Font License.
+The letters are Geist and Newsreader, under the SIL Open Font License. The website is in `web/`: plain files, nothing to build.

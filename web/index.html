@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tensei: a PDF reader for the Mac, worked with Vim’s keys</title>
+<meta name="description" content="Tensei is a free PDF reader for the Mac, worked with Vim’s keys. Read, mark, sign, cover, shuffle and shrink PDFs, in 30 worlds out of anime and fiction.">
+<link rel="canonical" href="https://tensei.srlgpta.xyz/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="theme-color" content="#1a1113">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tensei">
+<meta property="og:title" content="Tensei. Your PDFs, reborn.">
+<meta property="og:description" content="Tensei is a free PDF reader for the Mac, worked with Vim’s keys. Read, mark, sign, cover, shuffle and shrink PDFs, in 30 worlds out of anime and fiction.">
+<meta property="og:url" content="https://tensei.srlgpta.xyz/">
+<meta property="og:image" content="https://tensei.srlgpta.xyz/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A torii gate before a red sun, with the word Tensei standing behind it">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="preload" href="/fonts/dela.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/zen-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<style>.w-tensei{--ground:#12100f;--panel:#1d1a19;--strong:#f8f1ea;--text:#d3cac2;--muted:#968b83;--accent:#ff6b4a;--warm:#f0c987}.w-leaf{--ground:#14130d;--panel:#201e15;--strong:#f7f1e1;--text:#d5cdb6;--muted:#9a9179;--accent:#ff9d2e;--warm:#7fc99a}.w-grandline{--ground:#f2f8fb;--panel:#ffffff;--strong:#14303f;--text:#34505f;--muted:#587482;--accent:#c22f26;--warm:#8a6400}.w-geofront{--ground:#100d18;--panel:#1b1628;--strong:#f3effc;--text:#cbc4dd;--muted:#8d84a6;--accent:#8fe05a;--warm:#ff9b3d}.w-moonkingdom{--ground:#13132a;--panel:#1e1e3c;--strong:#fbf4ff;--text:#d3cde8;--muted:#9690b8;--accent:#ffa3cf;--warm:#ffdf8a}.w-howl{--ground:#faf5ee;--panel:#ffffff;--strong:#32283a;--text:#54475c;--muted:#786a7e;--accent:#7a4fb0;--warm:#2f7566}.w-koriko{--ground:#0f1424;--panel:#1a2035;--strong:#f5f2ec;--text:#cccfdc;--muted:#8b93ab;--accent:#ff7d74;--warm:#f6cf7e}.w-section9{--ground:#081113;--panel:#121d20;--strong:#e9f8f6;--text:#bbd2d1;--muted:#79959a;--accent:#52e0b8;--warm:#ffa45c}.w-trantor{--ground:#10121a;--panel:#1b1e28;--strong:#f3f2ee;--text:#cbccd2;--muted:#8d909e;--accent:#e0b96a;--warm:#86b4f0}</style>
+<link rel="stylesheet" href="/style.css">
+<script>if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&innerHeight>=560)document.documentElement.classList.add("play")</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Tensei", "description": "Tensei is a free PDF reader for the Mac, worked with Vim’s keys. Read, mark, sign, cover, shuffle and shrink PDFs, in 30 worlds out of anime and fiction.", "url": "https://tensei.srlgpta.xyz/", "image": "https://tensei.srlgpta.xyz/card.jpg", "applicationCategory": "UtilitiesApplication", "operatingSystem": "macOS 15 or later, Apple silicon", "softwareVersion": "0.1.0", "fileSize": "3MB", "downloadUrl": "https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/saral-gupta7/tensei"}</script>
+</head>
+<body>
+<a class="skip" href="#read">Skip to what it does</a>
+<main id="top">
+
+<section class="scene hero w-tensei" id="begin" data-name="Tensei" data-world="tensei">
+ <div class="pin"><div class="frame">
+  <img class="paint sky" src="/worlds/dusk-sky.svg" alt="" width="1800" height="1500" fetchpriority="high">
+  <h1 class="word"><span class="sr">Tensei</span><span class="big" aria-hidden="true"><span>TEN</span><span>SEI</span></span></h1>
+  <img class="paint land" src="/worlds/dusk-land.svg" alt="" width="1800" height="1500">
+  <img class="paint gate" src="/worlds/dusk-gate.svg" alt="" width="1800" height="1500">
+  <div class="say">
+   <p class="tag">Your PDFs, reborn.</p>
+   <p class="lede">A PDF reader for the Mac that you work with Vim’s keys. Read, mark, sign, cover and shrink a file without reaching for the mouse.</p>
+  </div>
+  <div class="get">
+   <a class="go" href="https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg">Download for Mac</a>
+   <a class="also" href="https://github.com/saral-gupta7/tensei">Source on GitHub</a>
+   <p>Free. 3 MB, for Apple silicon and macOS 15 or later.</p>
+  </div>
+ </div></div>
+</section>
+
+<section class="scene w-koriko" id="read" data-name="Read" data-world="koriko">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/koriko-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Read</span><span class="big" aria-hidden="true"><span>RE</span><span>AD</span></span></h2>
+  <img class="paint front" src="/worlds/koriko-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <figure class="win actor"><img src="/app/read-t.webp" alt="Tensei showing a page of Ovid’s Metamorphoses with the contents beside it" width="1600" height="1000" loading="lazy" decoding="async"><i aria-hidden="true"></i></figure>
+  <div class="note a"><p><b>Scroll a 756-page book at 120 frames a second.</b> Find a word, jump to a chapter, or follow a link by typing its letter.</p></div>
+  <div class="note b"><p>This is the app itself. Press a key, or click one.</p><div class="keys"><button type="button" data-k="/"><kbd>/</kbd>find a word</button><button type="button" data-k="t"><kbd>t</kbd>contents</button><button type="button" data-k="f"><kbd>f</kbd>links by letter</button><button type="button" data-k="T"><kbd>T</kbd>all pages</button></div></div>
+ </div></div>
+</section>
+<section class="scene w-leaf" id="mark" data-name="Mark" data-world="leaf">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/leaf-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Mark</span><span class="big" aria-hidden="true"><span>MA</span><span>RK</span></span></h2>
+  <img class="paint front" src="/worlds/leaf-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <div class="sheet actor" id="marks"><p class="ph">The Creation of the World</p>
+<p><span class="drop">O</span>f <mark data-m="s">bodies chang’d to various forms</mark>, I sing:<br>Ye Gods, from whom these miracles did spring,<br>Inspire my numbers with coelestial heat;<br>’Till I my long laborious work compleat:<br>And add perpetual tenour to my rhimes,<br>Deduc’d from <mark data-m="_">Nature’s birth, to Caesar’s times</mark>.</p>
+<p>Before the seas, and this terrestrial ball,<br>And Heav’n’s high canopy, that covers all,<br>One was the face of Nature; <mark data-m="-">if a face</mark>:<br>Rather a rude and indigested mass:<br>A lifeless lump, unfashion’d, and unfram’d,<br>Of jarring seeds; and justly <mark data-m="c">Chaos</mark> nam’d.</p>
+<p>No sun was lighted up, the world to view;<br>No moon did yet her blunted horns renew:<br>Nor yet was Earth suspended in the sky,<br>Nor pois’d, did on her own foundations lye.</p><span class="remark">A fine name for my inbox.</span><svg class="arrow" viewBox="0 0 200 120" aria-hidden="true"><path pathLength="1" d="M196 8C150 4 84 30 12 104"/><path pathLength="1" d="M17 84 12 104 32 98"/></svg></div>
+  <div class="note a"><p><b>Say what you think, on the page.</b> Highlight, underline, strike out, comment, and point at things with a thin arrow. Other readers can open these marks and change them.</p><div class="keys"><button type="button" data-k="s"><kbd>s</kbd>highlight</button><button type="button" data-k="_"><kbd>_</kbd>underline</button><button type="button" data-k="-"><kbd>-</kbd>strike out</button><button type="button" data-k="c"><kbd>c</kbd>comment</button><button type="button" data-k="A"><kbd>A</kbd>arrow</button></div></div>
+ </div></div>
+</section>
+<section class="scene w-howl" id="sign" data-name="Sign" data-world="howl">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/howl-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Sign</span><span class="big" aria-hidden="true"><span>SI</span><span>GN</span></span></h2>
+  <img class="paint front" src="/worlds/howl-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <div class="sheet actor treaty" id="treaty"><p class="ph">Articles of Peace</p><p class="mid">between JOVE and MANKIND,<br>agreed upon after the Waters fell.</p><p>I. Jove shall send no second Flood.</p><p>II. Mankind shall mend its Manners.</p><p>III. The Mountains shall stay where they are.</p><div class="lines"><div><em class="jove">Jove</em><small>for the Gods</small></div><div><canvas aria-label="Draw a signature here"></canvas><span class="hint">sign here</span><small>for Mankind</small></div></div></div>
+  <div class="note a"><p><b>The treaty needs your name.</b> Draw it on the line. Tensei keeps signatures for the next time, and can take one from a photo without its paper. It is a picture of your name, not a certificate.</p><div class="keys"><button type="button" data-k="S"><kbd>S</kbd>sign for me</button><button type="button" data-k="u"><kbd>u</kbd>undo</button></div></div>
+ </div></div>
+</section>
+<section class="scene w-geofront" id="cover" data-name="Hide" data-world="geofront">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/geofront-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Hide</span><span class="big" aria-hidden="true"><span>HI</span><span>DE</span></span></h2>
+  <img class="paint front" src="/worlds/geofront-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <div class="sheet actor" id="secret"><p class="ph">Testimony of the River</p><p>I saw the nymph <mark class="x">Io</mark> beside <mark class="x">my own water</mark>, and with her a cloud that had no business there.</p><p>When it lifted there stood a <mark class="x">white heifer</mark>, and beside it <mark class="x">Jove</mark>, who said that he had never seen the animal before.</p><p>I ask that <mark class="x">Juno</mark> is not told who told her.</p><p class="end">INACHUS, a River</p></div>
+  <div class="note a"><p><b>A black box hides nothing.</b> The words are still under it, and anyone can copy them. Cover something in Tensei, save, and the words are gone from the file.</p><div class="keys"><button type="button" data-k="X"><kbd>X</kbd>cover for good</button><button type="button" data-k="u"><kbd>u</kbd>undo</button></div></div>
+  <div class="note b"><p class="lab">What can be copied from this page</p><p class="copied" aria-live="polite"></p></div>
+ </div></div>
+</section>
+<section class="scene w-grandline" id="shuffle" data-name="Shuffle" data-world="grandline">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/grandline-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Shuffle</span><span class="big" aria-hidden="true"><span>SHUF</span><span>FLE</span></span></h2>
+  <img class="paint front" src="/worlds/grandline-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <ol class="cards actor" id="cards"><li class="card" data-i="0"><button type="button" aria-label="Page 1, Chaos"><span class="cp"><b>Chaos</b><i></i><em>I</em></span></button></li><li class="card" data-i="1"><button type="button" aria-label="Page 2, Golden Age"><span class="cp"><b>Golden Age</b><i></i><em>II</em></span></button></li><li class="card on" data-i="2"><button type="button" aria-label="Page 3, Silver Age"><span class="cp"><b>Silver Age</b><i></i><em>III</em></span></button></li><li class="card" data-i="3"><button type="button" aria-label="Page 4, Brazen Age"><span class="cp"><b>Brazen Age</b><i></i><em>IV</em></span></button></li><li class="card" data-i="4"><button type="button" aria-label="Page 5, Iron Age"><span class="cp"><b>Iron Age</b><i></i><em>V</em></span></button></li><li class="card" data-i="5"><button type="button" aria-label="Page 6, The Flood"><span class="cp"><b>The Flood</b><i></i><em>VI</em></span></button></li><li class="card" data-i="6"><button type="button" aria-label="Page 7, Daphne"><span class="cp"><b>Daphne</b><i></i><em>VII</em></span></button></li></ol>
+  <div class="note a"><p><b>Pages are like words.</b> Cut them, copy them, put them back somewhere else, turn them, and merge a second PDF behind the first.</p></div>
+  <div class="note b"><div class="keys"><button type="button" data-k="h"><kbd>h</kbd>back</button><button type="button" data-k="l"><kbd>l</kbd>on</button><button type="button" data-k="d"><kbd>d</kbd>cut</button><button type="button" data-k="p"><kbd>p</kbd>put in</button><button type="button" data-k="r"><kbd>r</kbd>turn</button><button type="button" data-k="u"><kbd>u</kbd>undo</button></div></div>
+ </div></div>
+</section>
+<section class="scene w-section9" id="shrink" data-name="Shrink" data-world="section9">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/section9-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Shrink</span><span class="big" aria-hidden="true"><span class="fall"><i>S</i><i>H</i><i>R</i></span><span class="fall two"><i>I</i><i>N</i><i>K</i></span></span></h2>
+  <img class="paint front" src="/worlds/section9-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <div class="scale actor" id="scale"><div class="sheet"><p class="ph">The Iron Age</p><p>Hard steel succeeded then:<br>And stubborn as the metal, were the men.</p></div><p class="size" aria-live="polite"><b>2.2 MB</b><span>A paper of 15 pages, with pictures.</span></p></div>
+  <div class="note a"><p><b>The form takes 1 MB. Your file has 2.2.</b> Say how large it may be, and Tensei presses it until it fits. If it cannot, it says so and leaves the file alone.</p><div class="keys cmds"><button type="button" data-k="0"><kbd>2.2 MB</kbd>as it was</button><button type="button" data-k="1"><kbd><span>:w &lt;1M</span></kbd></button><button type="button" data-k="2"><kbd><span>:w &lt;500k</span></kbd></button><button type="button" data-k="3"><kbd><span>:w &lt;200k</span></kbd></button></div></div>
+ </div></div>
+</section>
+<section class="scene w-moonkingdom" id="cut" data-name="Cut out" data-world="moonkingdom">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/moonkingdom-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Cut out</span><span class="big" aria-hidden="true"><span>CUT</span><span>OUT</span></span></h2>
+  <img class="paint front" src="/worlds/moonkingdom-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <div class="sheet actor" id="page"><p class="ph">The Creation of the World</p>
+<p><span class="drop">O</span>f <mark data-n="s">bodies chang’d to various forms</mark>, I sing:<br>Ye Gods, from whom these miracles did spring,<br>Inspire my numbers with coelestial heat;<br>’Till I my long laborious work compleat:<br>And add perpetual tenour to my rhimes,<br>Deduc’d from <mark data-n="_">Nature’s birth, to Caesar’s times</mark>.</p>
+<p>Before the seas, and this terrestrial ball,<br>And Heav’n’s high canopy, that covers all,<br>One was the face of Nature; <mark data-n="-">if a face</mark>:<br>Rather a rude and indigested mass:<br>A lifeless lump, unfashion’d, and unfram’d,<br>Of jarring seeds; and justly <mark data-n="c">Chaos</mark> nam’d.</p>
+<p>No sun was lighted up, the world to view;<br>No moon did yet her blunted horns renew:<br>Nor yet was Earth suspended in the sky,<br>Nor pois’d, did on her own foundations lye.</p><div class="pick" aria-hidden="true"></div></div>
+  <figure class="snap" id="snap" aria-hidden="true"><div class="in"></div></figure>
+  <div class="note a"><p><b>Drag across the page.</b> The part you take becomes a picture, with a ground, round corners and a shadow. Draw on it, or smear what nobody should read.</p><div class="keys"><button type="button" data-k="x"><kbd>x</kbd>take a part</button><button type="button" data-k="g"><kbd>g</kbd>another ground</button><button type="button" data-k="c"><kbd>c</kbd>corners</button></div></div>
+ </div></div>
+</section>
+<section class="scene w-tensei" id="worlds" data-name="Worlds" data-world="tensei">
+ <div class="pin"><div class="frame">
+  <div class="world under"></div><div class="world over"></div>
+  <h2 class="word"><span class="sr">30 worlds</span><span class="big" aria-hidden="true"></span></h2>
+  <figure class="win actor"><img src="/app/tensei.webp" alt="Tensei in the chosen theme" width="1600" height="1000" loading="lazy" decoding="async"><i aria-hidden="true"></i></figure>
+  <div class="note a"><p><b>30 worlds out of anime and fiction.</b> <span class="from"></span> Each colours the whole app, pages too. <kbd>⌘G</kbd> makes the window glass.</p>
+  <ul class="tiles"><li><button type="button" data-t="0" aria-label="Tensei" title="Tensei"><img src="/worlds/tensei.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="1" aria-label="Seireitei, from Bleach" title="Seireitei"><img src="/worlds/seireitei.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="2" aria-label="Hidden Leaf, from Naruto" title="Hidden Leaf"><img src="/worlds/leaf.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="3" aria-label="Grand Line, from One Piece" title="Grand Line"><img src="/worlds/grandline.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="4" aria-label="Shiganshina, from Attack on Titan" title="Shiganshina"><img src="/worlds/shiganshina.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="5" aria-label="Shibuya Night, from Jujutsu Kaisen" title="Shibuya Night"><img src="/worlds/shibuya.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="6" aria-label="Amestris, from Fullmetal Alchemist" title="Amestris"><img src="/worlds/amestris.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="7" aria-label="Geofront, from Evangelion" title="Geofront"><img src="/worlds/geofront.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="8" aria-label="Moon Kingdom, from Sailor Moon" title="Moon Kingdom"><img src="/worlds/moonkingdom.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="9" aria-label="Valley of the Wind, from Nausicaä" title="Valley of the Wind"><img src="/worlds/valley.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="10" aria-label="Moving Castle, from Howl’s Moving Castle" title="Moving Castle"><img src="/worlds/howl.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="11" aria-label="Koriko, from Kiki’s Delivery Service" title="Koriko"><img src="/worlds/koriko.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="12" aria-label="Laputa, from Castle in the Sky" title="Laputa"><img src="/worlds/laputa.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="13" aria-label="Section 9, from Ghost in the Shell" title="Section 9"><img src="/worlds/section9.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="14" aria-label="Whale Island, from Hunter × Hunter" title="Whale Island"><img src="/worlds/whale.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="15" aria-label="The Wired, from Serial Experiments Lain" title="The Wired"><img src="/worlds/wired.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="16" aria-label="Karasuno, from Haikyuu!!" title="Karasuno"><img src="/worlds/karasuno.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="17" aria-label="April, from Your Lie in April" title="April"><img src="/worlds/april.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="18" aria-label="Rear Palace, from The Apothecary Diaries" title="Rear Palace"><img src="/worlds/palace.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="19" aria-label="Tempest, from That Time I Got Reincarnated as a Slime" title="Tempest"><img src="/worlds/tempest.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="20" aria-label="Shinigami Realm, from Death Note" title="Shinigami Realm"><img src="/worlds/shinigami.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="21" aria-label="Namek, from Dragon Ball" title="Namek"><img src="/worlds/namek.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="22" aria-label="Vinland, from Vinland Saga" title="Vinland"><img src="/worlds/vinland.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="23" aria-label="Night Parade, from Mushishi" title="Night Parade"><img src="/worlds/mushishi.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="24" aria-label="Lantern Waste, from Narnia" title="Lantern Waste"><img src="/worlds/lantern.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="25" aria-label="Upside Down, from Stranger Things" title="Upside Down"><img src="/worlds/upside.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="26" aria-label="Neverland, from Peter Pan" title="Neverland"><img src="/worlds/neverland.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="27" aria-label="Wonderland, from Alice in Wonderland" title="Wonderland"><img src="/worlds/wonderland.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="28" aria-label="Nautilus, from Twenty Thousand Leagues Under the Seas" title="Nautilus"><img src="/worlds/nautilus.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li><li><button type="button" data-t="29" aria-label="Trantor, from Foundation" title="Trantor"><img src="/worlds/trantor.svg" alt="" loading="lazy" decoding="async" width="180" height="100"></button></li></ul></div>
+ </div></div>
+</section>
+<section class="scene w-trantor" id="keys" data-name="Keys" data-world="trantor">
+ <div class="pin"><div class="frame">
+  <img class="paint back" src="/worlds/trantor-back.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <h2 class="word"><span class="sr">Keys</span><span class="big" aria-hidden="true"><span class="does">PRESS A KEY</span></span></h2>
+  <img class="paint front" src="/worlds/trantor-front.svg" alt="" width="1800" height="1500" loading="lazy" decoding="async">
+  <div class="board actor" role="group" aria-label="Keyboard"><div class="row"><button type="button" class="cap" data-cap="`">`</button><button type="button" class="cap" data-cap="1">1</button><button type="button" class="cap" data-cap="2">2</button><button type="button" class="cap" data-cap="3">3</button><button type="button" class="cap" data-cap="4">4</button><button type="button" class="cap" data-cap="5">5</button><button type="button" class="cap" data-cap="6">6</button><button type="button" class="cap" data-cap="7">7</button><button type="button" class="cap" data-cap="8">8</button><button type="button" class="cap" data-cap="9">9</button><button type="button" class="cap" data-cap="0">0</button><button type="button" class="cap" data-cap="-">-</button><button type="button" class="cap" data-cap="=">=</button></div><div class="row"><button type="button" class="cap" data-cap="Tab" style="--w:1.5">Tab</button><button type="button" class="cap" data-cap="q">Q</button><button type="button" class="cap" data-cap="w">W</button><button type="button" class="cap" data-cap="e">E</button><button type="button" class="cap" data-cap="r">R</button><button type="button" class="cap" data-cap="t">T</button><button type="button" class="cap" data-cap="y">Y</button><button type="button" class="cap" data-cap="u">U</button><button type="button" class="cap" data-cap="i">I</button><button type="button" class="cap" data-cap="o">O</button><button type="button" class="cap" data-cap="p">P</button><button type="button" class="cap" data-cap="[">[</button><button type="button" class="cap" data-cap="]">]</button></div><div class="row"><button type="button" class="cap" data-cap="Esc" style="--w:1.75">Esc</button><button type="button" class="cap" data-cap="a">A</button><button type="button" class="cap" data-cap="s">S</button><button type="button" class="cap" data-cap="d">D</button><button type="button" class="cap" data-cap="f">F</button><button type="button" class="cap" data-cap="g">G</button><button type="button" class="cap" data-cap="h">H</button><button type="button" class="cap" data-cap="j">J</button><button type="button" class="cap" data-cap="k">K</button><button type="button" class="cap" data-cap="l">L</button><button type="button" class="cap" data-cap=";">;</button><button type="button" class="cap" data-cap="'">'</button></div><div class="row"><button type="button" class="cap" data-cap="⇧" style="--w:2.25">⇧</button><button type="button" class="cap" data-cap="z">Z</button><button type="button" class="cap" data-cap="x">X</button><button type="button" class="cap" data-cap="c">C</button><button type="button" class="cap" data-cap="v">V</button><button type="button" class="cap" data-cap="b">B</button><button type="button" class="cap" data-cap="n">N</button><button type="button" class="cap" data-cap="m">M</button><button type="button" class="cap" data-cap=",">,</button><button type="button" class="cap" data-cap=".">.</button><button type="button" class="cap" data-cap="/">/</button></div><div class="row"><button type="button" class="cap" data-cap="⌃" style="--w:1.2">⌃</button><button type="button" class="cap" data-cap="⌘" style="--w:1.5">⌘</button><button type="button" class="cap" data-cap="Space" style="--w:6.4">Space</button><button type="button" class="cap" data-cap="⌘" style="--w:1.5">⌘</button></div></div>
+  <div class="note a"><p class="told" aria-live="polite"><b>Every key does something.</b> Press one, here or on your own keyboard. Hold <kbd>⇧</kbd> for more.</p></div>
+ </div></div>
+</section>
+<section class="scene last w-dawn" id="get" data-name="Free" data-world="dawn">
+ <div class="pin"><div class="frame">
+  <img class="paint sky" src="/worlds/dawn-sky.svg" alt="" width="1800" height="1500" loading="lazy">
+  <h2 class="word"><span class="sr">Free</span><span class="big" aria-hidden="true"><span>FR</span><span>EE</span></span></h2>
+  <img class="paint land" src="/worlds/dawn-land.svg" alt="" width="1800" height="1500" loading="lazy">
+  <img class="paint gate" src="/worlds/dawn-gate.svg" alt="" width="1800" height="1500" loading="lazy">
+  <div class="say">
+   <p class="tag">And open source.</p>
+   <p class="lede">Your files stay on your Mac. The first time Tensei changes one it keeps the original, and <kbd>:restore</kbd> brings it back.</p>
+  </div>
+  <div class="get">
+   <a class="go" href="https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg">Download for Mac</a>
+   <a class="also" href="https://github.com/saral-gupta7/tensei">Source on GitHub</a>
+   <p>3 MB. MIT licence. Apple silicon, macOS 15 or later.</p>
+  </div>
+ </div></div>
+</section>
+</main>
+
+<footer class="w-dawn" id="notes">
+ <div>
+  <h2>The first time you open it</h2>
+  <ol><li>Drag Tensei into Applications and open it. macOS will refuse, because the app is not signed with an Apple certificate.</li><li>Go to System Settings, Privacy &amp; Security, and choose Open Anyway.</li><li>Press <kbd>?</kbd> for every key, or <kbd>:</kbd> to find a command by name.</li></ol>
+ </div>
+ <div>
+  <h2>What it doesn’t do</h2>
+  <p>It can’t rewrite the text that is already in a PDF, or sign with a certificate. There is no account and no sync, and it runs only on Macs with Apple silicon.</p>
+ </div>
+ <div>
+  <h2>Made with</h2>
+  <p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, beside <a href="https://kuro.srlgpta.xyz">Kuro</a> for videos and <a href="https://atelier.srlgpta.xyz">Atelier</a> for pictures, by <a href="https://www.srlgpta.xyz">Saral Gupta</a>.</p>
+  <p>The pages are Ovid’s <cite>Metamorphoses</cite>, in the English of 1717. The paintings are drawn by the app. The worlds’ names belong to their stories, which have no part in Tensei.</p>
+ </div>
+</footer>
+
+<nav class="foot w-tensei" aria-label="Page">
+ <a class="mode" href="#begin">Tensei</a>
+ <ol><li><a href="#read">Read</a></li><li><a href="#mark">Mark</a></li><li><a href="#sign">Sign</a></li><li><a href="#cover">Hide</a></li><li><a href="#shuffle">Shuffle</a></li><li><a href="#shrink">Shrink</a></li><li><a href="#cut">Cut out</a></li><li><a href="#worlds">Worlds</a></li><li><a href="#keys">Keys</a></li></ol>
+ <form class="cmd" hidden><label for="cmd">:</label><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></form>
+ <p class="tip"><kbd>j</kbd><kbd>k</kbd> to move</p>
+ <a class="gh" href="https://github.com/saral-gupta7/tensei">GitHub</a>
+ <a class="dl" href="https://github.com/saral-gupta7/tensei/releases/latest/download/tensei-macos-arm64.dmg">Download</a>
+</nav>
+<script>window.WORLDS=[["tensei","Tensei","",false,"#12100f","#1d1a19","#f8f1ea","#d3cac2","#968b83","#ff6b4a","#f0c987"],["seireitei","Seireitei","Bleach",false,"#0e1016","#181b24","#f4f5fa","#cacedb","#878da0","#ff9142","#86c8f2"],["leaf","Hidden Leaf","Naruto",false,"#14130d","#201e15","#f7f1e1","#d5cdb6","#9a9179","#ff9d2e","#7fc99a"],["grandline","Grand Line","One Piece",true,"#f2f8fb","#ffffff","#14303f","#34505f","#587482","#c22f26","#8a6400"],["shiganshina","Shiganshina","Attack on Titan",false,"#15120f","#211c18","#f4ebe0","#d1c4b6","#9a8b7c","#e87a58","#9cc28a"],["shibuya","Shibuya Night","Jujutsu Kaisen",false,"#0f0c17","#1a1526","#f6f0fd","#cfc5e0","#9086a8","#9c7bff","#ff6f8c"],["amestris","Amestris","Fullmetal Alchemist",false,"#130f10","#1f1819","#f7eee4","#d4c6bb","#9c8a82","#f0b740","#e56a5f"],["geofront","Geofront","Evangelion",false,"#100d18","#1b1628","#f3effc","#cbc4dd","#8d84a6","#8fe05a","#ff9b3d"],["moonkingdom","Moon Kingdom","Sailor Moon",false,"#13132a","#1e1e3c","#fbf4ff","#d3cde8","#9690b8","#ffa3cf","#ffdf8a"],["valley","Valley of the Wind","Nausicaä",true,"#f4f8f2","#ffffff","#1d3230","#3d5450","#5c736e","#1c6f94","#9a5a14"],["howl","Moving Castle","Howl’s Moving Castle",true,"#faf5ee","#ffffff","#32283a","#54475c","#786a7e","#7a4fb0","#2f7566"],["koriko","Koriko","Kiki’s Delivery Service",false,"#0f1424","#1a2035","#f5f2ec","#cccfdc","#8b93ab","#ff7d74","#f6cf7e"],["laputa","Laputa","Castle in the Sky",true,"#f0f7fa","#ffffff","#17303a","#37525c","#597580","#137a6c","#a0561a"],["section9","Section 9","Ghost in the Shell",false,"#081113","#121d20","#e9f8f6","#bbd2d1","#79959a","#52e0b8","#ffa45c"],["whale","Whale Island","Hunter × Hunter",true,"#f5f8ee","#ffffff","#22301c","#445339","#647357","#33782c","#a84f1c"],["wired","The Wired","Serial Experiments Lain",false,"#110f14","#1c1920","#f4f0f4","#cec7cf","#938a97","#f08a9c","#9fd0c4"],["karasuno","Karasuno","Haikyuu!!",false,"#111113","#1c1c20","#f6f3ee","#d0cdc9","#92908f","#ff8a2a","#9ab8e8"],["april","April","Your Lie in April",true,"#fcf5f5","#ffffff","#3a2630","#5c454f","#816672","#b93f6c","#3a6c9c"],["palace","Rear Palace","The Apothecary Diaries",false,"#0e1613","#18221e","#f2f4ea","#c9d1c4","#87958b","#7fd1a0","#f08f86"],["tempest","Tempest","That Time I Got Reincarnated as a Slime",false,"#0b1420","#152031","#eef6ff","#c2d0e2","#8092aa","#5fc0ff","#ffd070"],["shinigami","Shinigami Realm","Death Note",false,"#0f0e0e","#1a1818","#f1eeea","#c9c4bf","#8c8681","#e8534a","#c9b47e"],["namek","Namek","Dragon Ball",false,"#0c1613","#16231f","#effaee","#c3d7c9","#81998c","#ffa630","#7de0b0"],["vinland","Vinland","Vinland Saga",true,"#f6f6f1","#ffffff","#272b2c","#474e50","#687072","#8c4a1c","#2c6787"],["mushishi","Night Parade","Mushishi",false,"#0c1512","#16211d","#eef5ec","#c2d0c5","#81938a","#a6e07a","#8fd6e6"],["lantern","Lantern Waste","Narnia",false,"#0e141c","#18202b","#f2f5f8","#c8d0da","#8792a2","#ffc968","#9fd4e8"],["upside","Upside Down","Stranger Things",false,"#0e0d14","#191721","#f5eef0","#cdc3ca","#91858f","#ff4f55","#6fb6e0"],["neverland","Neverland","Peter Pan",false,"#0a1424","#142036","#f0f6ff","#c4cfe2","#8290aa","#8fe39a","#ffe08a"],["wonderland","Wonderland","Alice in Wonderland",true,"#f7f4fb","#ffffff","#2c2340","#4d4263","#716687","#5a48b8","#b23a58"],["nautilus","Nautilus","Twenty Thousand Leagues Under the Seas",false,"#07151b","#112229","#ecf6f4","#bdd0d0","#7c9599","#e8b25a","#5fd0c8"],["trantor","Trantor","Foundation",false,"#10121a","#1b1e28","#f3f2ee","#cbccd2","#8d909e","#e0b96a","#86b4f0"]]</script>
+<script src="/site.js" defer></script>
+</body>
+</html>

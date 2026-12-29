@@ -1,0 +1,5 @@
+These are parts of three typefaces, cut down to the letters the site uses. All are under the SIL Open Font License, version 1.1: https://openfontlicense.org
+
+dela.woff2          Dela Gothic One, © 2020 The Dela Gothic Project Authors (https://github.com/syakuzen/DelaGothic)
+zen-*.woff2         Zen Kaku Gothic New, © 2021 The Zen Kaku Gothic Project Authors (https://github.com/googlefonts/zen-kakugothic)
+fell*.woff2         IM FELL English, © 2010 Igino Marini (http://www.iginomarini.com)
