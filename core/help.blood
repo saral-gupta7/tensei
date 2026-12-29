@@ -52,7 +52,7 @@ pub const ACTIONS: [Action; 62] = [
     Action { name: "Settings", keys: "⌘,", does: "settings", page: false }
     Action { name: "About this file", keys: "i", does: "info" }
     Action { name: "Library: the PDFs in this folder", keys: "-", does: "library", page: false }
-    Action { name: "Home", keys: "gh", does: "home", page: false }
+    Action { name: "Home: the folders with PDFs in them", keys: "gh", does: "home", page: false }
     Action { name: "Browse with the Mac’s own window", keys: "O", does: "pick", page: false }
     Action { name: "Rename this file", does: "rename" }
     Action { name: "Show it in the Finder", keys: "gr", does: "reveal", page: false }
@@ -142,7 +142,7 @@ pub const HELP: [Cap; 109] = [
     Cap { does: "Files" }
     Cap { keys: "⌘O", does: "Open, by any part of its name" }
     Cap { keys: "-", does: "The PDFs in this folder" }
-    Cap { keys: "gh", does: "Home" }
+    Cap { keys: "gh", does: "Home: the folders with PDFs in them" }
     Cap { keys: "gt  gT", does: "The next open file" }
     Cap { keys: "⌘S", does: "Save. The original is kept" }
     Cap { keys: "gx", does: "Export, smaller if you like" }

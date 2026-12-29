@@ -38,7 +38,7 @@ pub fn Session.list(mut s: Session) {
             for t in THEMES { names.push("${t.name} ${t.of}") }
             for i in ranked(want, names, 60) { out.push(Row { label: THEMES[i].name.clone(), note: if THEMES[i].of.is_empty() { "Its own" } else { THEMES[i].of.clone() }, at: i }) }
         }
-        .Files => out = s.file_rows(want)
+        .Files => out = if s.mode is .Home { s.home_rows(want) } else { s.file_rows(want) }
         .Docs => { for d in s.docs { names.push(d.name.clone()) }; for i in ranked(want, names, 60) { out.push(Row { label: bare(s.docs[i].name), note: s.short(folder_of(s.docs[i].path)), does: s.docs[i].path.clone(), at: s.docs[i].id }) } }
         .Orders => for (n, k) in [("Name", "name"), ("Newest first", "newest"), ("Largest first", "size"), ("Most pages first", "pages")] { out.push(Row { label: n.clone(), does: k.clone() }) }
         .Words => out = s.grep_rows.clone()
@@ -70,6 +70,48 @@ fn Session.file_rows(s: Session, want: str) -> Vec<Row> {
     out
 }
 
+/// Home shows the folders with PDFs in them. What is typed finds folders and PDFs.
+fn Session.home_rows(s: Session, want: str) -> Vec<Row> {
+    if want.starts_with("/") || want.starts_with("~") { return s.path_rows.clone() }
+    let out: Vec<Row> = []
+    let w = want.trim().lower()
+    for q in s.folders { let name = name_of(q.path); if w.is_empty() || name.lower().contains(w) { out.push(Row { label: name, note: s.short(folder_of(q.path)), does: "${q.path}/" }) } }
+    if !w.is_empty() { for r in s.file_rows(want) { out.push(r.clone()) } }
+    out
+}
+pub fn Session.folder_at(s: Session, path: str) -> Option<Folder> { for q in s.folders { if path.len() == q.path.len() + 1 && path.starts_with(q.path) { return .Some(q.clone()) } }; .None }
+
+/// Folders something was read in come first, the last one before the others; then those with the newest PDFs.
+fn Session.learn_folders(mut s: Session) {
+    let all: Vec<Folder> = []
+    if s.known.len() > 0 { all = folders_of(s.known) } else {
+        let read: Vec<Paper> = []
+        for p in s.recent { read.push(Paper { path: p.path.clone(), name: name_of(p.path) }) }
+        all = folders_of(read)
+        for q in mut all { q.count = 0 }
+    }
+    let out: Vec<Folder> = []
+    let had: Vec<bool> = []
+    for _ in all { had.push(false) }
+    for p in s.recent { let dir = folder_of(p.path); for i in 0..all.len() { if !had[i] && all[i].path == dir { had[i] = true; out.push(all[i].clone()); break } } }
+    for i in 0..all.len() { if !had[i] { out.push(all[i].clone()) } }
+    s.folders = move out
+}
+
+/// The PDF that was read last, to go on with.
+pub fn Session.last_read(s: Session) -> Option<Place> {
+    for p in s.recent {
+        if s.known.len() == 0 || s.looking || s.outside.contains(p.path) { return .Some(p.clone()) }
+        // One that isn't where it was looked for is gone. Elsewhere nobody has looked.
+        let there = true
+        for r in s.roots() { if p.path.starts_with("$r/") { there = false } }
+        for k in s.known { if k.path == p.path { there = true; break } }
+        if there { return .Some(p.clone()) }
+    }
+    .None
+}
+pub fn Session.go_on(mut s: Session) needs { std.sys.Fs } { if s.last_read() is .Some(p) { s.open([p.path.clone()]) } else { s.say("Nothing was read yet") } }
+
 /// What is in the folder that is typed.
 fn Session.list_path(mut s: Session) needs { std.sys.Fs } {
     let t = s.line.text.clone()
@@ -88,11 +130,12 @@ fn Session.list_path(mut s: Session) needs { std.sys.Fs } {
 pub fn Session.look_for_files(mut s: Session) {
     if s.looking || s.tilde.is_empty() { return }
     s.looking = true
-    let h = s.tilde.clone()
-    s.queue.push(.Look { roots: ["$h/Documents", "$h/Downloads", "$h/Desktop", "$h/Books", "$h/Library/Mobile Documents/com~apple~CloudDocs"] })
+    s.queue.push(.Look { roots: s.roots() })
 }
+fn Session.roots(s: Session) -> Vec<str> { let h = s.tilde.clone(); ["$h/Documents", "$h/Downloads", "$h/Desktop", "$h/Books", "$h/Library/Mobile Documents/com~apple~CloudDocs"] }
 
-pub fn Session.ask_files(mut s: Session) { s.line = Line {}; s.row = 0; s.rack = .Files; s.purpose = .Read; s.look_for_files(); s.list() }
+pub fn Session.ask_files(mut s: Session) { s.look_for_files(); s.learn_folders(); s.list_home() }
+fn Session.list_home(mut s: Session) { s.line = Line {}; s.seek = false; s.row = 0; s.rack = .Files; s.purpose = .Read; s.list() }
 
 fn Session.menu_key(mut s: Session, k: Key) needs { std.sys.Fs } {
     let n = s.rows.len()
@@ -139,7 +182,7 @@ pub fn Session.choose_row(mut s: Session) needs { std.sys.Fs } {
             if !typed.is_empty() && (is_command(w) || typed.byte(0) >= '0' && typed.byte(0) <= '9') { s.run(typed) } else { s.run(r.does) }
         }
         .Themes => { s.uncover(); s.set.theme = r.at; s.say(THEMES[r.at].name); s.write_state() }
-        .Files => if r.does.ends_with("/") { s.line = Line.of(s.short(r.does)); s.row = 0; s.list_path(); s.list() } else { s.pick_file(r.does) }
+        .Files => if r.does.ends_with("/") && s.mode is .Home && !typed.starts_with("/") && !typed.starts_with("~") { s.go_shelf(r.does[..r.does.len() - 1].clone()) } else if r.does.ends_with("/") { s.line = Line.of(s.short(r.does)); s.row = 0; s.list_path(); s.list() } else { s.pick_file(r.does) }
         .Docs => { s.uncover(); s.show(r.at) }
         .Orders => { s.uncover(); s.shelf.order = r.does.clone(); s.shelf.arrange(); s.say("Sorted by ${r.label.lower()}") }
         .Words => { let w = s.grep.clone(); s.uncover(); s.goes = .Some((s.next_doc, r.page)); s.open([r.does.clone()]); if s.here() is .Some((_, d)) { s.goes = .None; if s.docs[d].path == r.does { s.go_page(r.page); s.search_for(w, false) } } }
@@ -155,21 +198,38 @@ fn Session.pick_file(mut s: Session, path: str) needs { std.sys.Fs } {
 // ---------------------------------------------------------------- the first page
 
 fn Session.home_key(mut s: Session, k: Key) needs { std.sys.Fs } {
-    if s.line.text.is_empty() {
+    let n = s.rows.len()
+    let c = std.num.max(s.cols, 1)
+    s.rev += 1
+    if !s.seek && !k.ctrl {
         match k.ch {
             ':' => { s.menu(.Actions); return }
             '?' => { s.help(); return }
             '-' => { let dir = if s.shelf.dir.is_empty() { "${s.tilde}/Documents" } else { s.shelf.dir.clone() }; s.go_shelf(dir); return }
-            ESC => { if s.docs.len() > 0 { s.mode = .Read; s.rev += 1 }; return }
+            '/' => { s.seek = true; return }
+            'h' => { s.row = step(s.row, 0 - 1, n); return }
+            'l' => { s.row = step(s.row, 1, n); return }
+            'j' => { s.row = under(s.row, c, n); return }
+            'k' => { s.row -= if s.row >= c { c } else { 0 }; return }
+            ESC => { if s.docs.len() > 0 { s.mode = .Read }; return }
+            RUBOUT => return
             _ => ()
         }
-    } else if k.ch == ESC { s.line = Line {}; s.row = 0; s.list(); return }
-    let n = s.rows.len()
-    if k.ctrl && (k.ch == 'n' || k.ch == 'j') || k.ch == DOWN || k.ch == TAB { s.row = step(s.row, 1, n); s.rev += 1; return }
-    if k.ctrl && (k.ch == 'p' || k.ch == 'k') || k.ch == UP || k.ch == BACK_TAB { s.row = step(s.row, 0 - 1, n); s.rev += 1; return }
+    }
+    if k.ch == ESC || k.ch == RUBOUT && s.line.text.is_empty() { s.list_home(); return }
+    if k.ctrl && k.ch == 'o' { s.go_on(); return }
+    if k.ch == RIGHT || k.ch == TAB || k.ctrl && k.ch == 'n' { s.row = step(s.row, 1, n); return }
+    if k.ch == LEFT || k.ch == BACK_TAB || k.ctrl && k.ch == 'p' { s.row = step(s.row, 0 - 1, n); return }
+    if k.ch == DOWN || k.ctrl && k.ch == 'j' { s.row = under(s.row, c, n); return }
+    if k.ch == UP || k.ctrl && k.ch == 'k' { s.row -= if s.row >= c { c } else { 0 }; return }
+    if k.ch == PAGE_DOWN { s.row = step(s.row, (c * 2).to_i64(), n); return }
+    if k.ch == PAGE_UP { s.row = step(s.row, 0 - (c * 2).to_i64(), n); return }
     if k.ch == ENTER { s.choose_row(); return }
-    if s.line.key(k) { s.row = 0; s.list_path(); s.list() }
+    if s.line.key(k) { s.seek = true; s.row = 0; s.list_path(); s.list() }
 }
+
+/// The tile under this one, or the last one when the row below ends before it.
+fn under(i: u64, cols: u64, n: u64) -> u64 { if i + cols < n { i + cols } else if n > 0 && i / cols < (n - 1) / cols { n - 1 } else { i } }
 
 pub const WELCOME: u64 = 3
 fn Session.welcome_key(mut s: Session, k: Key) needs { std.sys.Fs } {
@@ -197,7 +257,7 @@ fn Session.shelf_key(mut s: Session, k: Key) needs { std.sys.Fs } {
     match k.ch {
         'l' | RIGHT => s.shelf.at = step(s.shelf.at, if s.set.compact { 0 } else { 1 }, n)
         'h' | LEFT => s.shelf.at = step(s.shelf.at, if s.set.compact { 0 } else { 0 - 1 }, n)
-        'j' | DOWN => if s.shelf.at + c < n { s.shelf.at += c } else if n > 0 { if s.shelf.at / c < (n - 1) / c { s.shelf.at = n - 1 } }
+        'j' | DOWN => s.shelf.at = under(s.shelf.at, c, n)
         'k' | UP => if s.shelf.at >= c { s.shelf.at -= c }
         'g' => s.wait = "g"
         'G' => s.shelf.at = std.num.max(n, 1) - 1

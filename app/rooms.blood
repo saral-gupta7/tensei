@@ -147,27 +147,34 @@ fn Face.shelf_foot(mut f: Face, mut sh: ui.Window, n: u64) needs { ui.WindowHost
     for m in more { let k = wide(sh, m, 12.0, SANS); if x + k > right { break }; let _ = f.words(sh, x, mid, k + 3.0, m, 12.0, SANS, tensei.mix(on, th.text, 0.6)); x += k + 16.0 }
 }
 
-/// Where one begins: the painting, a word of greeting, and every PDF on this Mac by a few letters of its name.
+/// Where one begins: the painting, a word of greeting, and the folders with PDFs in them. What is typed finds any of them.
 fn Face.home(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     let th = f.th()
     if f.glassy() { f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: th.ground, alpha: 0.35 }) } else { f.fill(box(0.0, 0.0, f.w, f.h), Fill { tint: th.ground }); f.scene(mut sh) }
     f.layer = BARS
     f.head(mut sh)
+    let step = 190.0
+    let cols = std.num.clamp(((f.w - 40.0) / step).to_u64(), 2, 4)
     if !(f.s.mode is .Home) { return }
-    let w = std.f64.min(580.0, f.w - 40.0)
-    let each = 46.0
+    f.s.cols = cols
+    let w = cols.to_f64() * step + 20.0
+    let face = 112.0
+    let each = face + 57.0
     let n = f.s.rows.len()
-    let hello = 96.0
-    let most = std.num.clamp(((f.h - hello - 130.0) / each).to_u64(), 1, 7)
-    let rows = std.num.clamp(n, 1, most)
-    let h = 46.0 + rows.to_f64() * each + 14.0
+    let last: Option<tensei.Place> = if f.h > 560.0 { f.s.last_read() } else { .None }
+    let hello = if last is .Some(_) { 134.0 } else { 96.0 }
+    let need = std.num.max((n + cols - 1) / cols, 1)
+    let most = std.num.clamp(((f.h - hello - 110.0) / each).to_u64(), 1, 3)
+    let rows = std.num.min(need, most)
     // As tall as with all its rows, so that it stays where it is while one types.
-    let full = 46.0 + most.to_f64() * each + 14.0
-    let top = std.f64.max(((f.h - full - hello) * 0.42 + hello).round(), HEAD + 70.0)
-    let at = box(((f.w - w) * 0.5).round(), top, w, h)
+    let full = 66.0 + most.to_f64() * each
+    let top = std.f64.max(((f.h - full - hello) * 0.42 + hello).round(), HEAD + hello - 26.0)
+    let at = box(((f.w - w) * 0.5).round(), top, w, 66.0 + rows.to_f64() * each)
     let gw = wide(sh, f.hello, 32.0, SHOW) + 56.0
-    f.fill(box((f.w - gw) * 0.5, top - 82.0, gw, 58.0), Fill { tint: th.panel, alpha: 0.86, corner: 29.0 })
-    f.words_mid(sh, f.w * 0.5, top - 53.0, f.w - 40.0, f.hello.clone(), 32.0, SHOW, th.strong)
+    let gy = top - hello + 14.0
+    f.fill(box((f.w - gw) * 0.5, gy, gw, 58.0), Fill { tint: th.panel, alpha: 0.86, corner: 29.0 })
+    f.words_mid(sh, f.w * 0.5, gy + 29.0, f.w - 40.0, f.hello.clone(), 32.0, SHOW, th.strong)
+    if last is .Some(p) { f.go_on(mut sh, f.w * 0.5, top - 46.0, p) }
     f.fill(at, Fill { tint: th.panel, alpha: if f.glassy() { 0.8 } else { 0.96 }, corner: 16.0, edge: .Some(tensei.mix(th.panel, th.text, 0.12)), lift: 1.0 })
     // The Mac's own window, for everything else.
     let k = wide(sh, "Browse…", 12.0, MEDIUM)
@@ -177,18 +184,94 @@ fn Face.home(mut f: Face, mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = f.words(sh, b.x + 10.0, b.y + 13.0, k + 4.0, "Browse…", 12.0, MEDIUM, th.text)
     f.zone(b, .Pick)
     if over { f.tip(sh, b.x + b.w * 0.5, b.y + 32.0, "Any file or folder", "⇧ ⌘ O") }
-    f.field(mut sh, box(at.x + 2.0, at.y, w - k - 40.0, 46.0), "find", "Find a PDF, or type a path", if f.s.looking { "Looking…" } else if n > 0 { "$n" } else { "" })
-    f.hair(at.x + 1.0, at.y + 46.0, w - 2.0)
-    let first = f.first_row(f.s.row, rows, n)
-    if n == 0 { f.words_mid(sh, at.x + w * 0.5, at.y + 53.0 + each * 0.5, w - 40.0, if f.s.looking { "Looking for your PDFs…" } else if !f.s.line.text.is_empty() { "Nothing by that name" } else { "Type a path, such as ~/Documents/, or drop a PDF here" }, 13.0, SANS, th.muted) }
-    for r in 0..rows {
-        let i = first + r
-        if i >= n { break }
-        let q = box(at.x + 7.0, at.y + 53.0 + r.to_f64() * each, w - 14.0, each - 1.0)
-        let on = f.row(q, i)
-        f.file_row(mut sh, i, q, on)
+    let line = box(at.x + 2.0, at.y, w - k - 40.0, 46.0)
+    let count = if f.s.looking { "Looking…" } else if n > 0 { "$n" } else { "" }
+    if f.s.seek { f.field(mut sh, line, "find", "A folder, a PDF, or a path", count) } else {
+        // Nothing is asked of anybody: the folders are there, and a letter begins a search.
+        let y = line.y + 23.0
+        f.icon(mut sh, "find", box(line.x + 14.0, y - 7.5, 15.0, 15.0), th.muted)
+        let _ = f.words(sh, line.x + 38.0, y, line.w - 120.0, "Choose a folder, or type to search", 13.5, SANS, tensei.mix(th.panel, th.muted, 0.75))
+        let _ = f.words_end(sh, line.x + line.w - 14.0, y, 80.0, count, 11.0, MONO, th.muted)
+        f.zone(line, .Key('/'))
     }
-    f.along(at, 53.0, first, rows, n, "rows")
+    f.hair(at.x + 1.0, at.y + 46.0, w - 2.0)
+    let first = f.first_row(f.s.row / cols, rows, need)
+    if n == 0 { f.words_mid(sh, at.x + w * 0.5, at.y + 56.0 + each * 0.5, w - 40.0, if f.s.looking { "Looking for your PDFs…" } else if !f.s.line.text.is_empty() { "Nothing by that name" } else { "Type a path, such as ~/Documents/, or drop a PDF here" }, 13.0, SANS, th.muted) }
+    for r in 0..rows { for c in 0..cols {
+        let i = (first + r) * cols + c
+        if i >= n { break }
+        let q = f.s.rows[i].clone()
+        let cell = box(at.x + 10.0 + c.to_f64() * step, at.y + 56.0 + r.to_f64() * each, step, each)
+        let on = i == f.s.row
+        let lit = f.hover(cell)
+        if on { f.slide_fill("choice", cell.grow(-1.0), Fill { tint: tensei.mix(th.panel, th.accent, 0.2), corner: 13.0 }) } else if lit { f.fill(cell.grow(-1.0), Fill { tint: tensei.mix(th.panel, th.text, 0.05), corner: 13.0 }) }
+        let b = box(cell.x + 9.0, cell.y + 9.0, step - 18.0, face)
+        if q.does.ends_with("/") { f.folder_tile(mut sh, q.does, b, on, lit) } else { let _ = f.cover(mut sh, q.does, 0, box(b.x, b.y + 2.0, b.w, face - 4.0), 3.0, 0.0) }
+        let (t, m) = cut_name(sh, q.label, b.w - 4.0, 12.5, if on { MEDIUM } else { SANS })
+        let _ = f.words(sh, b.x + 2.0, b.y + face + 15.0, m + 3.0, t, 12.5, if on { MEDIUM } else { SANS }, if on { th.strong } else { th.text })
+        let (u, v) = cut_name(sh, q.note, b.w - 4.0, 11.0, SANS)
+        let _ = f.words(sh, b.x + 2.0, b.y + face + 31.0, v + 3.0, u, 11.0, SANS, th.muted)
+        f.zone(cell, .Row(i))
+    } }
+    f.along(at, 56.0, first, rows, need, "rows")
+}
+
+/// A folder, with the first pages of up to three of its PDFs looking out of it, and how many there are.
+fn Face.folder_tile(mut f: Face, mut sh: ui.Window, path: str, b: tensei.Box4, on: bool, lit: bool) needs { ui.WindowHost } {
+    let th = f.th()
+    let ink = if on { th.accent } else { th.text }
+    let more = if on { 0.16 } else if lit { 0.05 } else { 0.0 }
+    let back = tensei.mix(th.panel, ink, 0.13 + more)
+    f.fill(box(b.x, b.y, b.w * 0.42, 24.0), Fill { tint: back, corner: 7.0 })
+    f.fill(box(b.x, b.y + 9.0, b.w, b.h - 9.0), Fill { tint: back, corner: 9.0 })
+    let known = f.s.folder_at(path)
+    if known is .Some(q) {
+        let m = q.first.len()
+        let (pw, ph) = (46.0f64, 64.0f64)
+        let gap = 5.0
+        let x = b.x + (b.w - m.to_f64() * pw - (std.num.max(m, 1) - 1).to_f64() * gap) * 0.5
+        // The one in the middle stands a little higher.
+        for i in 0..m { f.paper(q.first[i], box(x + i.to_f64() * (pw + gap), b.y + (if m != 2 && i == m / 2 { 17.0 } else { 23.0 }) - (if on || lit { 2.0 } else { 0.0 }), pw, ph)) }
+    }
+    let front = box(b.x, b.y + b.h - 44.0, b.w, 44.0)
+    f.fill(front, Fill { tint: tensei.mix(th.panel, ink, 0.2 + more), corner: 9.0, lift: 0.16 })
+    if known is .Some(q) { if q.count > 0 { let _ = f.words(sh, front.x + 12.0, front.y + 22.0, b.w - 24.0, if q.count == 1 { "1 PDF" } else { "${q.count} PDFs" }, 11.5, MEDIUM, if on { th.strong } else { tensei.mix(th.panel, th.text, 0.86) }) } } else { f.icon(mut sh, "folder", box(front.x + 11.0, front.y + 14.0, 16.0, 16.0), th.muted) }
+}
+
+/// The first page of a file, filling `at`. All that look out of a folder are of one shape.
+fn Face.paper(mut f: Face, path: str, at: tensei.Box4) {
+    let th = f.th()
+    let slot = std.hash.xxh64("cover $path 0 140", 21)
+    f.fill(at, Fill { tint: tensei.mix(th.panel, th.text, 0.24), corner: 2.5, lift: 0.2 })
+    let have = f.tex_at(slot)
+    if have is .Some(i) {
+        f.tex[i].last = f.turns
+        if f.tex[i].w > 0.0 {
+            let k = std.f64.max(at.w / f.tex[i].w, at.h / f.tex[i].h)
+            let see = f.fresh(f.tex[i].born, FADE_NS)
+            f.fill(at, Fill { tint: 0xffffff, alpha: see, corner: 2.5 })
+            f.pieces.push(Piece { at, kind: .Pic { id: f.tex[i].id, corner: 2.5, alpha: see, w: f.tex[i].w * k, h: f.tex[i].h * k }, layer: f.layer, clip: f.clip })
+        }
+    } else { f.want(slot, 0, 0, .Cover { slot, path: path.clone(), side: 140 }) }
+}
+
+/// What was read last, and how far.
+fn Face.go_on(mut f: Face, mut sh: ui.Window, cx: f64, y: f64, p: tensei.Place) needs { ui.WindowHost } {
+    let th = f.th()
+    let (t, k) = cut_name(sh, tensei.bare(tensei.name_of(p.path)), std.f64.min(300.0, f.w - 230.0), 12.5, MEDIUM)
+    let far = if p.pages > 1 { "${p.page + 1} of ${p.pages}" } else { "" }
+    let a = wide(sh, "Go on with", 12.5, SANS)
+    let c = if far.is_empty() { 0.0 } else { wide(sh, far, 12.5, SANS) + 10.0 }
+    let b = box((cx - (a + k + c + 36.0) * 0.5).round(), y, a + k + c + 36.0, 30.0)
+    let over = f.hover(b)
+    f.fill(b, Fill { tint: th.panel, alpha: if over { 1.0 } else { 0.86 }, corner: 15.0, edge: .Some(tensei.mix(th.panel, th.text, 0.14)) })
+    let mid = b.y + 15.0
+    let x = b.x + 15.0
+    x += f.words(sh, x, mid, a + 3.0, "Go on with", 12.5, SANS, th.text) + 6.0
+    x += f.words(sh, x, mid, k + 3.0, t, 12.5, MEDIUM, th.strong) + 10.0
+    if !far.is_empty() { let _ = f.words(sh, x, mid, c, far, 12.5, SANS, th.muted) }
+    f.zone(b, .Last)
+    if over { f.tip(sh, cx, b.y + 36.0, "Where you left it", "⌃ O") }
 }
 
 /// Page `i` small, as large as fits into `at`, in the middle of it. Says where it is.

@@ -319,3 +319,45 @@ test "a file that changes is read again, and its place is remembered" {
         }?
     }
 }
+
+test "home shows folders, and what is typed finds them and PDFs" {
+    provide { leaf.Mac, std.sys.Host } {
+        std.r#test.with_temp_dir("tensei") { dir =>
+            for d in ["Documents/Fruit", "Documents/Trees", "Documents/Empty", "Downloads"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+            for p in ["Documents/Fruit/apple.pdf", "Documents/Fruit/fig.pdf", "Documents/Trees/oak.pdf", "Downloads/jam.pdf"] { std.sys.Fs.write_atomic("$dir/$p", fruit())? }
+            let r = Run { s: tensei.new_session(), desk: leaf.Desk {} }
+            r.s.tilde = dir.clone()
+            r.s.store = "$dir/store"
+            r.s.room = tensei.box(0.0, 40.0, 1200.0, 814.0)
+            r.s.go_home()
+            r.rest()
+            // Folders with something in them, and nothing had to be typed.
+            r.s.cols = 2
+            assert r.s.rows.len() == 3
+            for q in r.s.rows { assert q.does.ends_with("/") }
+            assert !r.s.seek
+            r.keys("l"); assert r.s.row == 1
+            r.keys("j"); assert r.s.row == 2
+            r.keys("k"); assert r.s.row == 0
+            assert r.s.line.text.is_empty()
+            // A folder first, then PDFs; a letter that moves can be typed after /.
+            r.keys("tre"); assert r.s.rows[0].does == "$dir/Documents/Trees/"
+            r.keys("<esc>"); assert r.s.rows.len() == 3
+            r.keys("/j"); assert r.s.line.text == "j"
+            assert r.s.rows[0].does == "$dir/Downloads/jam.pdf"
+            r.keys("<esc>")
+            // A menu over it leaves it as it was.
+            r.keys(":<esc>"); assert r.s.mode is .Home
+            assert r.s.rows.len() == 3
+            // Paths still open into what is in them.
+            r.keys("~/Documents/Fr<enter>"); assert r.s.mode is .Home
+            assert r.s.rows.len() == 2
+            r.keys("<esc>fruit<enter>")
+            assert r.s.mode is .Shelf
+            assert r.s.shelf.shown.len() == 2
+            r.keys("<enter>"); assert r.s.docs.len() == 1
+            r.keys("gh"); assert r.s.mode is .Home
+            r.keys("<esc>"); assert r.s.mode is .Read
+        }?
+    }
+}

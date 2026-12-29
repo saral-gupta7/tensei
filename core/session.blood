@@ -161,6 +161,10 @@ pub struct Session {
 
     pub shelf: Shelf = Shelf {}
     pub known: Vec<Paper> = []
+    /// The folders they are in, for home.
+    pub folders: Vec<Folder> = []
+    /// At home, letters go into the line. Until then h j k l go from tile to tile.
+    pub seek: bool = false
     pub looking: bool = false
     looked: bool = false
     pub recent: Vec<Place> = []
@@ -224,7 +228,7 @@ pub fn Session.over(s: Session) -> bool { s.mode is .Menu | .Search | .Help | .S
 pub fn Session.reading(s: Session) -> bool { !(s.base() is .Home | .Shelf | .Welcome | .Studio) && s.docs.len() > 0 }
 
 pub fn Session.cover(mut s: Session, m: Mode) { if !s.over() { s.under = s.mode }; s.mode = m; s.wait = ""; s.count = ""; s.rev += 1 }
-pub fn Session.uncover(mut s: Session) { if s.over() { s.mode = s.under }; if s.docs.len() == 0 && !(s.mode is .Home | .Shelf | .Welcome) { s.mode = .Home }; s.line = Line {}; s.naming = false; s.rev += 1 }
+pub fn Session.uncover(mut s: Session) { if s.over() { s.mode = s.under }; if s.docs.len() == 0 && !(s.mode is .Home | .Shelf | .Welcome) { s.mode = .Home }; s.line = Line {}; s.naming = false; s.rev += 1; if s.mode is .Home { s.list_home() } }
 
 /// Every pane gets its place, and every page in it.
 pub fn Session.fit(mut s: Session) {
@@ -413,6 +417,8 @@ pub fn Session.focus_on(mut s: Session, p: u64) { if p == s.focus { return }; s.
 
 pub fn Session.go_home(mut s: Session) needs { std.sys.Fs } {
     if s.over() { s.uncover() }
+    // Home says how far one is.
+    if s.here() is .Some((_, d)) { s.note_recent(s.docs[d].id) }
     s.mode = .Home
     s.info = false
     s.ask_files()
@@ -461,7 +467,13 @@ pub fn Session.arrive(mut s: Session, move q: Done) needs { std.sys.Fs } {
         .Look { all } => {
             s.known = all.clone()
             s.looking = false
-            if s.mode is .Menu && s.rack is .Files || s.mode is .Home { s.list() }
+            s.learn_folders()
+            if s.mode is .Menu && s.rack is .Files || s.mode is .Home {
+                // The choice stays on what it is on, wherever that is now.
+                let on = if s.row < s.rows.len() && s.row > 0 { s.rows[s.row].does.clone() } else { "" }
+                s.list()
+                if !on.is_empty() { for i in 0..s.rows.len() { if s.rows[i].does == on { s.row = i; break } } }
+            }
         }
         .Grep { turn, path, found, n } => {
             if turn != s.grep_turn { return }

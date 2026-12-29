@@ -206,7 +206,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 priv const USAGE: str = "Tensei, for reading PDFs and writing on them
 
@@ -726,7 +726,7 @@ fn App.wheel(mut a: App, dx: f64, dy: f64, x: f64, y: f64, zoom: bool, fine: boo
     let by = if fine { dy } else { dy * 60.0 }
     if a.f.carded() || a.f.s.mode is .Home {
         // Lists go a row at a time.
-        let step = if fine { 26.0 } else { 1.0 }
+        let step = if !fine { 1.0 } else if a.f.s.mode is .Home { 90.0 } else { 26.0 }
         a.scrolled += dy
         while a.scrolled.abs() >= step {
             let down = a.scrolled > 0.0
@@ -812,6 +812,7 @@ fn App.press_on(mut a: App, h: Hit, clicks: u32, add: bool) needs { std.sys.Fs }
     match h {
         .Card | .Edge => ()
         .Pick => a.f.s.asks.push(.Pick(.Read))
+        .Last => a.f.s.go_on()
         .Outside => a.key(tensei.ESC)
         .Yes => if a.f.s.mode is .Sure { a.f.s.answer(true) } else { if a.f.s.mode is .Export && a.f.s.naming { a.key(tensei.ENTER) }; if a.f.s.mode is .Export { a.f.s.export_now() } else { a.key(tensei.ENTER) } }
         .No => if a.f.s.mode is .Sure { a.f.s.answer(false) } else { a.key(tensei.ESC) }
@@ -851,6 +852,8 @@ fn App.answer(mut a: App, sh: ui.Window) needs { std.sys.Host, std.tasks.Tasks, 
             .Copy(t) => if !sh.clipboard_write(t) { a.f.s.warn("It couldn’t be copied") }
             .CopyPic(i) => { let ok = try { ui.desktop.clipboard_write_png(image.png_encode(i)?)?; true } catch { _ => false }; if !ok { a.f.s.warn("The picture couldn’t be copied") } }
             .Paste => if a.f.s.typing() {
+                // A path may begin with what would begin a search.
+                if a.f.s.mode is .Home { a.f.s.seek = true }
                 if sh.clipboard_read() is .Some(t) { a.write(if a.f.s.mode is .Note { t } else { t.replace("\n", " ") }) }
             } else {
                 let files: Vec<str> = try { ui.desktop.clipboard_read_files()? } catch { _ => [] }

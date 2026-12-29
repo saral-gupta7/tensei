@@ -51,7 +51,7 @@ pub struct Piece {
 
 /// Something that can be pressed.
 @derive(Copy, Eq)
-pub enum Hit { Go(u64), Tool(u64), Key(u32), Row(u64), Tile(u64), Lay(u64), Set(u64), Less(u64), More(u64), Size(u64), Dress(u64), Side(u64), Sheet(u64), Hue(u64), Sign(u64), Pad, Canvas, Yes, No, Save, Card, Outside, Pick, Edge }
+pub enum Hit { Go(u64), Tool(u64), Key(u32), Row(u64), Tile(u64), Lay(u64), Set(u64), Less(u64), More(u64), Size(u64), Dress(u64), Side(u64), Sheet(u64), Hue(u64), Sign(u64), Last, Pad, Canvas, Yes, No, Save, Card, Outside, Pick, Edge }
 @derive(Copy)
 pub struct Zone { pub at: tensei.Box4, pub hit: Hit, pub layer: u64 }
 

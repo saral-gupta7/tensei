@@ -6,6 +6,26 @@ pub struct Paper { pub path: str, pub name: str, pub size: u64 = 0, pub when: u6
 
 pub struct Shelf { pub dir: str = "", pub all: Vec<Paper> = [], pub shown: Vec<u64> = [], pub at: u64 = 0, pub cols: u64 = 4, pub page: u64 = 3, pub sift: str = "", pub order: str = "name", pub rev: u64 = 0 }
 
+/// A folder with PDFs in it, and the ones to show it by. `count` is 0 while nobody has looked yet.
+pub struct Folder { pub path: str, pub count: u64 = 0, pub first: Vec<str> = [] }
+
+/// The folders some PDFs are in, each where its first one comes.
+pub fn folders_of(all: [Paper]) -> Vec<Folder> {
+    let out: Vec<Folder> = []
+    let last: u64 = 0
+    for p in all {
+        let dir = folder_of(p.path)
+        // One after another are often in the same.
+        let at = out.len()
+        if last < out.len() && out[last].path == dir { at = last } else { for i in 0..out.len() { if out[i].path == dir { at = i; break } } }
+        if at == out.len() { out.push(Folder { path: dir }) }
+        out[at].count += 1
+        if out[at].first.len() < 3 { out[at].first.push(p.path.clone()) }
+        last = at
+    }
+    out
+}
+
 pub fn is_pdf(name: str) -> bool { name.len() > 4 && name[name.floor_char_boundary(name.len() - 4)..].lower() == ".pdf" }
 /// A name without its ending.
 pub fn bare(name: str) -> str { if is_pdf(name) { name[..name.len() - 4].clone() } else { name.clone() } }

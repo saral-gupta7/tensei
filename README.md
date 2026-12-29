@@ -23,7 +23,7 @@
 - **Pages.** Cut, copy, paste, turn, move and merge them.
 - **Export.** PDF, pictures, text or notes. Choose how hard a PDF is pressed, or type the size it may have.
 - **Capture.** Take a part of a page as a picture, with a ground, corners, a shadow, arrows, words and smears.
-- **Find.** Any PDF on this Mac by its name, and words in every PDF of a folder.
+- **Find.** Home shows the folders with PDFs in them as tiles: `h` `j` `k` `l` and `Enter`, or a click. Typing finds any folder or PDF by its name, and `g/` finds words in every PDF of a folder.
 - **Scans.** `go` reads their words, so that they can be found and copied.
 - **Look.** 30 themes out of anime and fiction, a window of glass, and pages in the colours of the theme.
 
